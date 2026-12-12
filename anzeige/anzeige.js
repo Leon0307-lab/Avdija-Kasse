@@ -1,0 +1,26 @@
+import QR from 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm';
+import * as A from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { $, esc, auth, db, F } from '../js/core.js';
+import { eur } from '../kasse/logic.js';
+
+// Eigenes Konto ohne Mitarbeiterrechte: darf laut Regeln nur die Anzeige lesen.
+const el = $('#app'); let stop;
+function loginForm(msg = '') {
+  el.innerHTML = `<div class="login"><img src="../img/logo.png" alt="Logo" width="260"><h2>Kundenanzeige</h2><input id="u" type="email" placeholder="E-Mail des Anzeige-Kontos"><input id="p" type="password" placeholder="Passwort"><button class="big" id="go">Anmelden</button><p class="err">${esc(msg)}</p></div>`;
+  $('#go').onclick = () => A.signInWithEmailAndPassword(auth, $('#u').value.trim(), $('#p').value).catch(() => loginForm('Anmeldung fehlgeschlagen.'));
+}
+async function show(d) {
+  const logo = '<img src="../img/logo.png" alt="Avdija IT & Digitalservice" style="max-width:min(420px,80vw)">';
+  if (!d || d.state === 'idle') return el.innerHTML = `<main style="text-align:center;padding-top:15vh;background:#fff;color:#10233f;min-height:100vh">${logo}<h1 style="color:#10233f">Herzlich willkommen</h1></main>`;
+  const qr = d.receipt ? await QR.toDataURL(d.receipt, { width: 320 }) : '';
+  el.innerHTML = `<main style="max-width:800px;margin:auto"><h1>${d.state === 'done' ? 'Vielen Dank!' : 'Ihr Einkauf'}</h1>
+    <div class="card">${d.lines.map(l => `<div class="line"><span>${esc(l.name)}<small>${l.qty} × ${eur(l.price)}</small></span><span></span><b>${eur(l.sum)}</b></div>`).join('')}
+    ${d.discount ? `<p>Rabatt auf Artikel: ${d.discount} %</p>` : ''}<p>Zwischensumme ohne Rabatt: ${eur(d.lines.reduce((s, l) => s + l.price * l.qty, 0))}</p><p class="total">${eur(d.total)}</p></div>
+    ${d.state === 'done' ? `<div class="card" style="text-align:center">${d.payments.map(p => `<p>${p.method}: ${eur(p.amount)}</p>`).join('')}<p>Rückgeld: <b>${eur(d.change)}</b></p>${qr ? `<img src="${qr}" alt="QR-Code zum digitalen Beleg" width="240"><p>Digitaler Beleg</p>` : ''}</div>` : ''}</main>`;
+}
+A.setPersistence(auth, A.browserLocalPersistence);
+A.onAuthStateChanged(auth, u => {
+  stop?.();
+  if (!u) return loginForm();
+  stop = F.onSnapshot(F.doc(db, 'pos_display', 'main'), s => show(s.data()), () => loginForm('Dieses Konto ist nicht als Anzeige freigeschaltet.'));
+});

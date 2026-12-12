@@ -1,0 +1,43 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function me() { return get(/databases/$(db)/documents/employees/$(request.auth.uid)).data; }
+    function emp() { return request.auth != null
+      && exists(/databases/$(db)/documents/employees/$(request.auth.uid)) && me().active == true; }
+    function admin() { return emp() && me().role == 'admin'; }
+    function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+
+    match /employees/{id} {
+      allow get: if request.auth != null && request.auth.uid == id;
+      allow read, create, update: if admin();
+    }
+    match /counters/{id} {
+      allow read: if emp();
+      allow create: if emp() && request.resource.data.n == 1;
+      allow update: if emp() && request.resource.data.n == resource.data.n + 1;
+    }
+    match /persons/{id} { allow read, create, update: if emp(); }
+    match /cards/{id} { allow read, create: if emp(); allow update: if emp() && only(['active']); }
+    match /applications/{id} { allow read, create: if emp(); }
+    match /signatureSamples/{id} { allow create: if emp(); allow read: if admin(); }
+    match /suspensions/{id} { allow read, create: if emp();
+      allow update: if emp() && resource.data.liftedAt == null && only(['liftedAt','liftedBy','liftReason']); }
+    match /catalog/{id} { allow read: if emp(); allow create, update: if admin(); }
+    match /violations/{id} { allow read, create: if emp(); }
+    match /payments/{id} { allow read, create: if emp(); allow update: if emp() && only(['status','changedBy','changedAt']); }
+    match /objections/{id} { allow read, create: if emp(); allow update: if emp() && only(['status','decision','history']); }
+    match /controls/{id} { allow read, create: if emp(); }
+    match /audit/{id} { allow create: if emp() && request.resource.data.uid == request.auth.uid; allow read: if admin(); }
+    match /settings/{id} { allow read: if emp(); allow write: if admin(); }
+
+    // ---------- Kasse ----------
+    function display() { return request.auth != null && exists(/databases/$(db)/documents/displays/$(request.auth.uid)); }
+    match /pos_articles/{id} { allow read: if emp(); allow create: if admin();
+      allow update: if admin() || (emp() && only(['stock'])); }
+    match /pos_sales/{id} { allow read, create: if emp(); allow update: if admin() && only(['cancelled','cancelledAt','cancelledBy']); }
+    match /pos_vouchers/{id} { allow read, create: if emp(); allow update: if emp() && only(['rest']); }
+    match /pos_receipts/{id} { allow get: if true; allow create: if emp(); allow update: if admin() && only(['cancelled']); }
+    match /pos_display/{id} { allow read: if emp() || display(); allow write: if emp(); }
+    match /pos_cash/{id} { allow read, create: if emp(); }
+  }
+}
