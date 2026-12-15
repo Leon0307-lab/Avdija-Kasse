@@ -1,15 +1,31 @@
 import QR from 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm';
 import * as A from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { $, esc, auth, db, F } from '../js/core.js';
+import { $, esc, auth, db, F, sigPad } from '../js/core.js';
 import { eur } from '../kasse/logic.js';
 
 // Eigenes Konto ohne Mitarbeiterrechte: darf laut Regeln nur die Anzeige lesen.
-const el = $('#app'); let stop;
+const el = $('#app'); let stop, signing = '';
 function loginForm(msg = '') {
   el.innerHTML = `<div class="login"><img src="../img/logo.png" alt="Logo" width="260"><h2>Kundenanzeige</h2><input id="u" type="email" placeholder="E-Mail des Anzeige-Kontos"><input id="p" type="password" placeholder="Passwort"><button class="big" id="go">Anmelden</button><p class="err">${esc(msg)}</p></div>`;
   $('#go').onclick = () => A.signInWithEmailAndPassword(auth, $('#u').value.trim(), $('#p').value).catch(() => loginForm('Anmeldung fehlgeschlagen.'));
 }
+function sign(d) {
+  if (d.signatureFor === d.signId) return el.innerHTML = '<main style="text-align:center;padding-top:20vh"><h1>Danke für die Unterschrift</h1></main>';
+  if (signing === d.signId) return; // Zeichnung nicht durch Aktualisierungen löschen
+  signing = d.signId;
+  el.innerHTML = `<main style="max-width:800px;margin:auto"><h1>${esc(d.title || 'Bitte unterschreiben')}</h1>
+    <div class="card">${d.lines.map(l => `<div class="line"><span>${l.qty} × ${esc(l.name)}</span><span></span><b>${eur(l.sum)}</b></div>`).join('')}<p class="total">${eur(d.total)}</p></div>
+    <p>Unterschrift Kunde 1</p><canvas class="sig"></canvas><p class="err"></p><button class="big" id="ok">Bestätigen</button><button class="sec" id="clear">Feld leeren</button></main>`;
+  const pad = sigPad($('canvas'));
+  $('#clear').onclick = pad.clear;
+  $('#ok').onclick = async () => {
+    const signature = pad.data(); if (!signature) return $('.err').textContent = 'Bitte zuerst unterschreiben.';
+    try { await F.updateDoc(F.doc(db, 'pos_display', 'main'), { signature, signatureFor: d.signId }); }
+    catch (e) { $('.err').textContent = 'Senden fehlgeschlagen: ' + e.message; }
+  };
+}
 async function show(d) {
+  if (d?.state === 'sign') return sign(d);
   const logo = '<img src="../img/logo.png" alt="Avdija IT & Digitalservice" style="max-width:min(420px,80vw)">';
   if (!d || d.state === 'idle') return el.innerHTML = `<main style="text-align:center;padding-top:15vh;background:#fff;color:#10233f;min-height:100vh">${logo}<h1 style="color:#10233f">Herzlich willkommen</h1></main>`;
   const qr = d.receipt ? await QR.toDataURL(d.receipt, { width: 320 }) : '';

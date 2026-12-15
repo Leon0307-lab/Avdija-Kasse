@@ -13,6 +13,18 @@ Nutzt dasselbe Firebase-Projekt und dieselben Mitarbeiterkonten wie Visitor Cont
 6. **iPad 2:** https://leon0307-lab.github.io/Avdija-Kasse/anzeige/ (Anzeige-Konto)
 7. In Safari: Teilen > Zum Home-Bildschirm.
 
+## Lager
+Die Kasse liest Artikel und Bestände aus dem Lagersystem (Supabase) und bucht Verkäufe als **Entnahme**.
+Am Lagersystem selbst wird nichts geändert.
+
+1. Im Lagersystem unter Personen anlegen: Vorname `Kunde`, Nachname `1`.
+2. `firestore.rules` neu veröffentlichen.
+3. Kasse > Artikel > **Lager verbinden** (E-Mail und Passwort des Lagersystems).
+4. Unter „Aus dem Lager“ je Artikel den Preis setzen.
+
+Bei jedem Warenverkauf unterschreibt der Kunde auf iPad 2. Das Entnahmeprotokoll erhält den Vermerk
+„Verkauf über die Kasse an den Customer“. Storno bucht den Bestand als Zugang zurück.
+
 ## Strafen
 Verstoß in Visitor Control mit Maßnahme **Zahlungsaufforderung** und Betrag im Katalog anlegen.
 Er erscheint in der Kasse unter **Strafen**. Nach dem Bezahlen steht er in Visitor Control auf „Bezahlt“.

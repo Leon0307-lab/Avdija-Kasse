@@ -34,10 +34,11 @@ service cloud.firestore {
     function display() { return request.auth != null && exists(/databases/$(db)/documents/displays/$(request.auth.uid)); }
     match /pos_articles/{id} { allow read: if emp(); allow create: if admin();
       allow update: if admin() || (emp() && only(['stock'])); }
-    match /pos_sales/{id} { allow read, create: if emp(); allow update: if admin() && only(['cancelled','cancelledAt','cancelledBy']); }
+    match /pos_sales/{id} { allow read, create: if emp(); allow update: if (admin() && only(['cancelled','cancelledAt','cancelledBy','lager'])) || (emp() && only(['lager'])); }
     match /pos_vouchers/{id} { allow read, create: if emp(); allow update: if emp() && only(['rest']); }
     match /pos_receipts/{id} { allow get: if true; allow create: if emp(); allow update: if admin() && only(['cancelled']); }
-    match /pos_display/{id} { allow read: if emp() || display(); allow write: if emp(); }
+    match /pos_display/{id} { allow read: if emp() || display(); allow write: if emp();
+      allow update: if display() && only(['signature','signatureFor']); }
     match /pos_cash/{id} { allow read, create: if emp(); }
   }
 }

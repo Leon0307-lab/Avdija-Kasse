@@ -1,5 +1,6 @@
 import { $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form } from '../js/core.js';
 import { cents, eur, priced, total, split, vatSummary } from './logic.js';
+import * as L from './lager.js';
 
 const S = {}; let view = 'Kasse', cart = [], discount = 0, search = '', cat = 'Alle', actions = [], range = null, report = null;
 const admin = () => me.role === 'admin';
@@ -10,6 +11,15 @@ const personName = id => { const p = by('persons', id); return p ? p.first + ' '
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
 const belegUrl = id => new URL('../beleg/?id=' + id, location.href).href;
 const lines = () => priced(cart, discount);
+// Lagerartikel haben die ID LG-<Lager-ID>; Name und Barcode kommen live aus dem Lager.
+const lagerId = id => id.startsWith('LG-') ? id.slice(3) : null;
+const barcodeOf = i => i.ext_barcode || i.code;
+const arts = () => (S.pos_articles || []).filter(a => a.active).map(a => {
+  const i = L.items.find(i => i.id === lagerId(a.id));
+  return i ? { ...a, name: i.name, barcode: barcodeOf(i) } : a;
+});
+const soldFromLager = list => list.filter(l => l.type === 'article' && lagerId(l.id)).map(l => ({ item_id: lagerId(l.id), qty: l.qty, name: l.name }));
+const reloadLager = async () => { try { await L.load(); } catch (e) { console.error(e); } render(); };
 
 // ---------- Kundenanzeige ----------
 function push(extra = {}) {
@@ -34,7 +44,9 @@ function addFine(v) {
   view = 'Kasse'; changed();
 }
 function scan(code) {
-  const a = (S.pos_articles || []).find(x => x.active && x.barcode === code);
+  const a = arts().find(x => x.barcode === code);
+  const i = !a && L.items.find(x => barcodeOf(x) === code);
+  if (i) { search = ''; return admin() ? priceLager(i) : alert(i.name + ' hat noch keinen Preis.'); }
   if (a) { search = ''; return add(a); }
   const v = openFines().find(x => [x.id, x.paymentNo].includes(code.toUpperCase()));
   if (v) { search = ''; return addFine(v); }
@@ -42,21 +54,38 @@ function scan(code) {
 }
 
 // ---------- Bezahlen ----------
-function pay() {
-  const sum = total(lines());
+// Zeigt den Kauf auf iPad 2 und wartet auf die Unterschrift.
+function askSignature(extra) {
+  const signId = crypto.randomUUID();
+  push({ ...extra, state: 'sign', signId });
+  return new Promise(resolve => {
+    const d = document.createElement('dialog'); let stop;
+    d.innerHTML = '<h2>Warte auf Unterschrift</h2><p>Der Kunde unterschreibt jetzt auf der Anzeige.</p><button class="sec">Abbrechen</button>';
+    document.body.append(d); d.showModal();
+    const end = sig => { stop?.(); d.onclose = null; d.close(); d.remove(); if (!sig) push(); resolve(sig); };
+    d.querySelector('button').onclick = () => end(null); d.onclose = () => end(null);
+    stop = F.onSnapshot(F.doc(db, 'pos_display', 'main'), s => { const x = s.data(); if (x?.signatureFor === signId) end(x.signature); });
+  });
+}
+async function pay() {
+  const sum = total(lines()), sold = soldFromLager(cart);
+  if (sold.length) await L.precheck(sold);
+  const signature = cart.some(l => l.type === 'article') ? await askSignature() : '';
+  if (signature === null) return;
   form('Bezahlen: ' + eur(sum), [
     { n: 'voucher', l: 'Gutscheincode (scannen, optional)' },
     { n: 'card', l: 'Betrag per Karte in € (erst am Terminal bestätigen lassen)' },
     { n: 'given', l: 'Bar erhalten in €' }
   ], async v => {
-    const res = await checkout(v.voucher.toUpperCase(), v.card ? cents(v.card) : 0, v.given ? cents(v.given) : 0);
+    const res = await checkout(v.voucher.toUpperCase(), v.card ? cents(v.card) : 0, v.given ? cents(v.given) : 0, signature);
     cart = []; discount = 0; render(); done(res);
   }, 'Verkauf abschließen');
 }
-async function checkout(code, card, given) {
+async function checkout(code, card, given, signature) {
   const l = lines(), sum = total(l), saleRef = 'BON-' + today().slice(0, 4), receiptId = crypto.randomUUID();
   if (!l.length) throw Error('Warenkorb ist leer.');
   const sold = l.filter(x => x.type === 'voucherSale').map(x => ({ code: x.id, value: x.price }));
+  const lager = soldFromLager(l).length ? { requestId: crypto.randomUUID(), status: 'offen' } : null;
   const res = await F.runTransaction(db, async t => {
     // Erst alles lesen, dann schreiben (Firestore-Vorgabe).
     const counter = await t.get(F.doc(db, 'counters', saleRef));
@@ -76,7 +105,7 @@ async function checkout(code, card, given) {
     const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0');
     const base = { day: today(), createdAt: now(), discount, total: sum, change };
     t.set(F.doc(db, 'counters', saleRef), { n });
-    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false });
+    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, lager });
     t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat }) => ({ name, qty, price, sum, vat })), payments: payments.map(({ method, amount }) => ({ method, amount })), cancelled: false });
     stock.forEach(([ref, s]) => t.update(ref, { stock: s }));
     fines.forEach(ref => t.update(ref, { status: 'Bezahlt', changedBy: me.no, changedAt: now() }));
@@ -86,11 +115,16 @@ async function checkout(code, card, given) {
   });
   push({ state: 'done', lines: res.lines.map(({ name, qty, price, sum }) => ({ name, qty, price, sum })), total: sum, discount: res.discount, payments: res.payments.map(({ method, amount }) => ({ method, amount })), change: res.change, receipt: belegUrl(receiptId) });
   audit('Verkauf', res.no, eur(sum));
-  return { ...res, receiptId, sold };
+  let lagerInfo = '';
+  if (lager) {
+    try { lagerInfo = 'Lager gebucht: ' + await bookLager({ id: res.no, lines: l, signature, lager }); }
+    catch (e) { lagerInfo = 'ACHTUNG: Lager NICHT gebucht (' + e.message + '). Unter „Berichte“ nachbuchen.'; }
+  }
+  return { ...res, receiptId, sold, lagerInfo };
 }
 function done(r) {
   const d = document.createElement('dialog');
-  d.innerHTML = `<h2>Bezahlt: ${eur(r.sum)}</h2><p class="change">Rückgeld: <b>${eur(r.change)}</b></p><p>${r.no}</p>
+  d.innerHTML = `<h2>Bezahlt: ${eur(r.sum)}</h2><p class="change">Rückgeld: <b>${eur(r.change)}</b></p><p>${r.no}<br>${esc(r.lagerInfo)}</p>
     <a class="btn" target="_blank" href="${belegUrl(r.receiptId)}">Beleg öffnen / drucken</a>
     ${r.sold.map(g => `<button data-g="${g.code}">Gutschein ${g.code} drucken</button>`).join('')}<button class="sec" data-x>Nächster Kunde</button>`;
   document.body.append(d); d.showModal();
@@ -98,9 +132,28 @@ function done(r) {
   d.querySelector('[data-x]').onclick = () => d.close(); d.onclose = () => { d.remove(); push(); };
 }
 
+// ---------- Lagerbuchung ----------
+async function bookLager(sale) {
+  const x = sale.lager, back = x.status === 'rueck-offen';
+  const b = back
+    ? await L.bookBack(x.backRequestId, x.id, x.backSignature, `Storno Kasse: Rückbuchung zu ${x.number} (Bon ${sale.id}), Rückgabe durch den Customer (Kunde 1).`)
+    : await L.bookOut(x.requestId, soldFromLager(sale.lines), sale.signature, `Verkauf über die Kasse an den Customer (Kunde 1). Bon ${sale.id}.`);
+  await F.updateDoc(F.doc(db, 'pos_sales', sale.id), { lager: back ? { ...x, status: 'zurueck', backNumber: b.number } : { ...x, status: 'gebucht', id: b.id, number: b.number } });
+  reloadLager();
+  return b.number;
+}
+
 // ---------- Storno ----------
 async function cancel(sale) {
+  if (sale.lager && sale.lager.status !== 'gebucht') throw Error('Erst das Lager nachbuchen, dann stornieren.');
   if (!confirm('Verkauf ' + sale.id + ' wirklich stornieren? Geld bitte zurückgeben.')) return;
+  let lager = null;
+  if (sale.lager) {
+    await L.load(); if (!L.online) throw Error('Lager ist nicht verbunden (Reiter „Artikel“).');
+    const backSignature = await askSignature({ title: 'Rückgabe bitte unterschreiben', lines: sale.lines.map(({ name, qty, price, sum }) => ({ name, qty, price, sum })), total: sale.total, discount: sale.discount });
+    if (!backSignature) return;
+    lager = { ...sale.lager, status: 'rueck-offen', backRequestId: crypto.randomUUID(), backSignature };
+  }
   await F.runTransaction(db, async t => {
     const saleDoc = F.doc(db, 'pos_sales', sale.id), s = (await t.get(saleDoc)).data();
     if (s.cancelled) throw Error('Bereits storniert.');
@@ -110,13 +163,15 @@ async function cancel(sale) {
       if (x.type === 'voucherSale') { const ref = F.doc(db, 'pos_vouchers', x.id), g = await t.get(ref); if (g.data().rest !== g.data().value) throw Error('Verkaufter Gutschein wurde schon benutzt.'); vouchers.push([ref, 0]); }
     }
     for (const p of s.payments.filter(p => p.voucher)) { const ref = F.doc(db, 'pos_vouchers', p.voucher), g = await t.get(ref); vouchers.push([ref, g.data().rest + p.amount]); }
-    t.update(saleDoc, { cancelled: true, cancelledAt: now(), cancelledBy: me.no });
+    t.update(saleDoc, { cancelled: true, cancelledAt: now(), cancelledBy: me.no, ...(lager && { lager }) });
     t.update(F.doc(db, 'pos_receipts', s.receiptId), { cancelled: true });
     stock.forEach(([ref, n]) => t.update(ref, { stock: n }));
     vouchers.forEach(([ref, rest]) => t.update(ref, { rest }));
     s.lines.filter(x => x.type === 'fine').forEach(x => t.update(F.doc(db, 'payments', x.id), { status: 'Offen', changedBy: me.no, changedAt: now() }));
   });
   audit('Storno', sale.id);
+  push();
+  if (lager) try { await bookLager({ ...sale, lager }); } catch (e) { alert('Storniert, aber Lager noch nicht zurückgebucht: ' + e.message); }
 }
 
 // ---------- Artikel und Gutscheine ----------
@@ -131,6 +186,27 @@ function editArticle(a) {
     if (!(d.price >= 0) || Number.isNaN(d.stock)) throw Error('Preis oder Bestand ist keine Zahl.');
     if (a) await update('pos_articles', a.id, d); else await create('pos_articles', await nextNo('AR'), d);
   });
+}
+function priceLager(i) {
+  const a = (S.pos_articles || []).find(a => a.id === 'LG-' + i.id);
+  form('Preis: ' + i.name, [
+    { n: 'price', l: 'Bruttopreis in €', v: a ? (a.price / 100).toFixed(2) : '', req: 1 },
+    { n: 'vat', l: 'Umsatzsteuer %', t: 'select', o: ['19', '7', '0'], v: String(a?.vat ?? 19) },
+    { n: 'fav', l: 'Schnellwahl', t: 'select', o: ['Nein', 'Ja'], v: a?.fav ? 'Ja' : 'Nein' }
+  ], async v => {
+    const d = { name: i.name, price: cents(v.price), vat: +v.vat, category: i.category || 'Lager', barcode: barcodeOf(i), stock: null, min: 0, fav: v.fav === 'Ja', active: true };
+    if (!(d.price >= 0)) throw Error('Preis ist keine Zahl.');
+    if (a) await update('pos_articles', a.id, d); else await create('pos_articles', 'LG-' + i.id, d);
+  });
+}
+const connectLager = () => form('Lager verbinden', [{ n: 'email', l: 'E-Mail (Anmeldung im Lagersystem)', t: 'email', req: 1 }, { n: 'password', l: 'Passwort', t: 'password', req: 1 }],
+  async v => { await L.connect(v.email, v.password); render(); }, 'Verbinden');
+function lagerView() {
+  if (!L.online) return '<h2>Aus dem Lager</h2>' + btn('Lager verbinden', connectLager);
+  return '<h2>Aus dem Lager</h2>' + btn('Neu laden', reloadLager, 'sec') + table(['Artikel', 'Barcode', 'Im Lager', 'Preis', ''], L.items.map(i => {
+    const a = arts().find(a => a.id === 'LG-' + i.id);
+    return [esc(i.name), esc(barcodeOf(i)), L.available(i.id), a ? eur(a.price) : '<b class="err">fehlt</b>', admin() ? btn('Preis setzen', () => priceLager(i)) : ''];
+  }));
 }
 const sellVoucher = () => form('Gutschein verkaufen', [{ n: 'value', l: 'Wert in €', req: 1 }], async v => {
   const c = cents(v.value); if (!(c > 0)) throw Error('Wert ungültig.');
@@ -165,20 +241,20 @@ async function cashCount() {
 // ---------- Ansichten ----------
 const views = {
   Kasse() {
-    const arts = (S.pos_articles || []).filter(a => a.active), cats = ['Favoriten', 'Alle', ...new Set(arts.map(a => a.category))];
-    const q = search.toLowerCase(), shown = arts.filter(a => q ? (a.name + ' ' + a.barcode).toLowerCase().includes(q) : cat === 'Alle' || (cat === 'Favoriten' ? a.fav : a.category === cat));
+    const all = arts(), cats = ['Favoriten', 'Alle', ...new Set(all.map(a => a.category))];
+    const q = search.toLowerCase(), shown = all.filter(a => q ? (a.name + ' ' + a.barcode).toLowerCase().includes(q) : cat === 'Alle' || (cat === 'Favoriten' ? a.fav : a.category === cat));
     const l = lines();
     return `<div class="pos"><section><input id="scan" placeholder="Barcode scannen oder suchen, dann Enter" value="${esc(search)}">
       <div>${cats.map(c => btn(esc(c), () => { cat = c; search = ''; render(); }, c === cat ? '' : 'sec')).join('')}</div>
-      <div class="tiles">${shown.map(a => btn(`${esc(a.name)}<small>${eur(a.price)}${a.stock !== null && a.stock <= a.min ? ' · nur ' + a.stock : ''}</small>`, () => add(a), 'tile')).join('') || '<p>Keine Artikel. Unter „Artikel“ anlegen.</p>'}</div></section>
+      <div class="tiles">${shown.map(a => btn(`${esc(a.name)}<small>${eur(a.price)}${lagerId(a.id) ? (L.online ? ' · Lager: ' + L.available(lagerId(a.id)) : ' · Lager nicht verbunden') : a.stock !== null && a.stock <= a.min ? ' · nur ' + a.stock : ''}</small>`, () => add(a), 'tile')).join('') || '<p>Keine Artikel. Unter „Artikel“ anlegen.</p>'}</div></section>
       <aside class="card"><h2>Warenkorb</h2>${l.map((x, i) => `<div class="line"><span>${esc(x.name)}<small>${eur(x.price)}</small></span>
         <span>${x.type === 'article' ? btn('−', () => { if (--cart[i].qty < 1) cart.splice(i, 1); changed(); }, 'sec') + ' ' + x.qty + ' ' + btn('+', () => { cart[i].qty++; changed(); }, 'sec') : btn('✕', () => { cart.splice(i, 1); changed(); }, 'sec')}</span><b>${eur(x.sum)}</b></div>`).join('') || '<p>Leer</p>'}
       <p>Rabatt: ${[0, 5, 10, 20].map(p => btn(p + ' %', () => { discount = p; changed(); }, p === discount ? '' : 'sec')).join('')}</p>
       <p class="total">${eur(total(l))}</p>${l.length ? btn('Bezahlen', pay, 'big') + btn('Warenkorb leeren', () => { cart = []; discount = 0; changed(); }, 'bad') : ''}</aside></div>`;
   },
   Strafen: () => table(['Verstoß', 'Person', 'Grund', 'Betrag', ''], openFines().map(v => [esc(v.id) + '<br>' + de(v.createdAt), esc(personName(v.personId)), esc(v.code + ' – ' + v.title) + (objected(v.id) ? '<br><b class="err">Einspruch läuft</b>' : ''), eur(Math.round(v.amount * 100)), btn('Kassieren', () => addFine(v))])),
-  Artikel: () => (admin() ? btn('+ Neuer Artikel', () => editArticle()) : '') + table(['Name', 'Kategorie', 'Preis', 'Barcode', 'Bestand', ''], (S.pos_articles || []).filter(a => a.active).map(a => [esc(a.name), esc(a.category), eur(a.price), esc(a.barcode), a.stock === null ? '–' : a.stock <= a.min ? `<b class="err">${a.stock}</b>` : a.stock,
-    admin() ? btn('Bearbeiten', () => editArticle(a), 'sec') + btn('Löschen', async () => { if (confirm(a.name + ' löschen?')) await update('pos_articles', a.id, { active: false }); }, 'bad') : ''])),
+  Artikel: () => (admin() ? btn('+ Neuer Artikel', () => editArticle()) : '') + table(['Name', 'Kategorie', 'Preis', 'Barcode', 'Bestand', ''], arts().filter(a => !lagerId(a.id)).map(a => [esc(a.name), esc(a.category), eur(a.price), esc(a.barcode), a.stock === null ? '–' : a.stock <= a.min ? `<b class="err">${a.stock}</b>` : a.stock,
+    admin() ? btn('Bearbeiten', () => editArticle(a), 'sec') + btn('Löschen', async () => { if (confirm(a.name + ' löschen?')) await update('pos_articles', a.id, { active: false }); }, 'bad') : ''])) + lagerView(),
   Gutscheine: () => btn('Gutschein verkaufen', sellVoucher) + table(['Code', 'Wert', 'Restguthaben', 'Ausgestellt', ''], (S.pos_vouchers || []).map(g => [g.id, eur(g.value), eur(g.rest), de(g.createdAt), btn('Drucken', () => window.open('../beleg/?gutschein=' + g.id + '&wert=' + g.value), 'sec')])),
   Berichte() {
     const d = today(), monday = new Date(); monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
@@ -192,7 +268,7 @@ const views = {
       <h3>Umsatzsteuer</h3>${table(['Satz', 'Netto', 'Steuer', 'Brutto'], vatSummary(all).map(v => [v.vat + ' %', eur(v.net), eur(v.tax), eur(v.gross)]))}
       <h3>Mitarbeiter</h3>${table(['Name', 'Umsatz'], money(sums(ok, s => s.staffName, s => s.total)))}
       <h3>Artikel nach Menge</h3>${table(['Artikel', 'Menge'], Object.entries(sums(all.filter(l => l.type === 'article'), l => l.name, l => l.qty)).sort((a, b) => b[1] - a[1]).map(([k, v]) => [esc(k), v]))}
-      <h3>Verkäufe</h3>${table(['Bon', 'Zeit', 'Betrag', ''], report.map(s => [s.id + (s.cancelled ? ' <b class="err">storniert</b>' : ''), de(s.createdAt), eur(s.total), `<a class="btn sec noprint" target="_blank" href="${belegUrl(s.receiptId)}">Beleg</a>` + (admin() && !s.cancelled ? btn('Storno', async () => { await cancel(s); await loadReport(range.from, range.to); }, 'bad noprint') : '')]))}`;
+      <h3>Verkäufe</h3>${table(['Bon', 'Zeit', 'Betrag', 'Lager', ''], report.map(s => [s.id + (s.cancelled ? ' <b class="err">storniert</b>' : ''), de(s.createdAt), eur(s.total), !s.lager ? '–' : ['offen', 'rueck-offen'].includes(s.lager.status) && !(s.cancelled && s.lager.status === 'offen') ? btn('Nachbuchen', async () => { await bookLager(s); await loadReport(range.from, range.to); }, 'bad noprint') : esc(s.lager.backNumber || s.lager.number || '–'), `<a class="btn sec noprint" target="_blank" href="${belegUrl(s.receiptId)}">Beleg</a>` + (admin() && !s.cancelled ? btn('Storno', async () => { await cancel(s); await loadReport(range.from, range.to); }, 'bad noprint') : '')]))}`;
   }
 };
 function render() {
@@ -210,5 +286,6 @@ function render() {
 
 login('Kasse – Anmeldung (Ausweisnummer scannen oder tippen)', async () => {
   await watch(['pos_articles', 'pos_vouchers', 'payments', 'violations', 'persons', 'objections'], S, () => { if (S.objections) render(); });
-  push(); render();
+  push(); render(); reloadLager();
+  setInterval(() => { if (!document.querySelector('dialog')) reloadLager(); }, 60000);
 });

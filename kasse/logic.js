@@ -19,3 +19,14 @@ export function vatSummary(lines) {
   for (const l of lines) m[l.vat] = (m[l.vat] || 0) + l.sum;
   return Object.entries(m).map(([vat, gross]) => { const net = Math.round(gross * 100 / (100 + +vat)); return { vat: +vat, gross, net, tax: gross - net }; });
 }
+// Verteilt verkaufte Mengen auf Lagerorte (größter Bestand zuerst).
+export function allocate(sold, stock) {
+  return sold.flatMap(({ item_id, qty, name }) => {
+    const lines = [];
+    for (const s of stock.filter(s => s.item_id === item_id).sort((a, b) => b.quantity - a.quantity)) {
+      const n = Math.min(qty, s.quantity); if (n > 0) { lines.push({ item_id, qty: n, from: s.location_id }); qty -= n; }
+    }
+    if (qty > 0) throw Error('Nicht genug im Lager: ' + name);
+    return lines;
+  });
+}
