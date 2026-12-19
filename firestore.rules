@@ -4,6 +4,7 @@ service cloud.firestore {
     function me() { return get(/databases/$(db)/documents/employees/$(request.auth.uid)).data; }
     function emp() { return request.auth != null
       && exists(/databases/$(db)/documents/employees/$(request.auth.uid)) && me().active == true; }
+    function mgr() { return emp() && me().role in ['admin','verwaltung','staff']; }
     function admin() { return emp() && me().role == 'admin'; }
     function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
 
@@ -16,21 +17,25 @@ service cloud.firestore {
       allow create: if emp() && request.resource.data.n == 1;
       allow update: if emp() && request.resource.data.n == resource.data.n + 1;
     }
-    match /persons/{id} { allow read, create, update: if emp(); }
-    match /cards/{id} { allow read, create: if emp(); allow update: if emp() && only(['active']); }
-    match /applications/{id} { allow read, create: if emp(); }
-    match /signatureSamples/{id} { allow create: if emp(); allow read: if admin(); }
-    match /suspensions/{id} { allow read, create: if emp();
-      allow update: if emp() && resource.data.liftedAt == null && only(['liftedAt','liftedBy','liftReason']); }
+    match /persons/{id} { allow read: if emp(); allow create, update: if mgr(); }
+    match /cards/{id} { allow read: if emp(); allow create: if mgr(); allow update: if mgr() && only(['active']); }
+    match /applications/{id} { allow read: if emp(); allow create: if mgr(); }
+    match /signatureSamples/{id} { allow create: if mgr(); allow read: if admin(); }
+    match /suspensions/{id} {
+      allow read: if emp();
+      allow create: if mgr() || (emp() && request.resource.data.type == 'Vorläufige Prüfung');
+      allow update: if mgr() && resource.data.liftedAt == null && only(['liftedAt','liftedBy','liftReason','until','extensions']);
+    }
     match /catalog/{id} { allow read: if emp(); allow create, update: if admin(); }
     match /violations/{id} { allow read, create: if emp(); }
-    match /payments/{id} { allow read, create: if emp(); allow update: if emp() && only(['status','changedBy','changedAt']); }
-    match /objections/{id} { allow read, create: if emp(); allow update: if emp() && only(['status','decision','history']); }
+    match /payments/{id} { allow read, create: if emp(); allow update: if emp() && only(['status','changedBy','changedAt','paidAt','paidAmount','discountPercent','discountReason','discountBy','saleNo','receiptUrl']); }
+    match /objections/{id} { allow read: if emp(); allow create: if mgr(); allow update: if mgr() && only(['status','decision','history']); }
     match /controls/{id} { allow read, create: if emp(); }
+    match /visits/{id} { allow read, create: if emp(); allow update: if emp() && resource.data.outAt == null && only(['outAt','outBy']); }
     match /audit/{id} { allow create: if emp() && request.resource.data.uid == request.auth.uid; allow read: if admin(); }
     match /settings/{id} { allow read: if emp(); allow write: if admin(); }
 
-    // ---------- Kasse ----------
+    // ---------- Kasse (unverändert aus der bestehenden Kasse übernommen) ----------
     function display() { return request.auth != null && exists(/databases/$(db)/documents/displays/$(request.auth.uid)); }
     match /pos_articles/{id} { allow read: if emp(); allow create: if admin();
       allow update: if admin() || (emp() && only(['stock'])); }

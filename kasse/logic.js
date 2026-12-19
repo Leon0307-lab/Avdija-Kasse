@@ -1,8 +1,8 @@
 // Reine Rechenlogik. Alle Beträge in Cent (ganze Zahlen).
 export const cents = s => Math.round(parseFloat(String(s).trim().replace(',', '.')) * 100);
 export const eur = c => (c / 100).toFixed(2).replace('.', ',') + ' €';
-// Rabatt gilt nur für Artikel, nie für Strafen oder Gutscheinverkauf.
-export const priced = (lines, discount = 0) => lines.map(l => ({ ...l, sum: l.type === 'article' ? Math.round(l.price * l.qty * (100 - discount) / 100) : l.price * l.qty }));
+// Rabatt gilt für Artikel und Strafen (Strafen nur mit Freigabe), nie für Gutscheinverkauf.
+export const priced = (lines, discount = 0) => lines.map(l => ({ ...l, sum: ['article', 'fine'].includes(l.type) ? Math.round(l.price * l.qty * (100 - discount) / 100) : l.price * l.qty }));
 export const total = lines => lines.reduce((s, l) => s + l.sum, 0);
 // Reihenfolge: Gutschein, Karte, Rest bar.
 export function split(sum, { voucher = null, card = 0, given = 0 }) {

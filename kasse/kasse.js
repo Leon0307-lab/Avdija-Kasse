@@ -1,8 +1,8 @@
-import { $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form, confirmPin } from '../js/core.js';
+import { $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form, confirmPin, confirmFields } from '../js/core.js';
 import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDigits } from './logic.js';
 import * as L from './lager.js';
 
-const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, pad = '', search = '', cat = 'Alle', actions = [], range = null, report = null;
+const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, fineApproval = null, pad = '', search = '', cat = 'Alle', actions = [], range = null, report = null;
 const admin = () => me.role === 'admin';
 const btn = (label, fn, cls = '') => `<button class="${cls}" data-a="${actions.push(fn) - 1}">${label}</button>`;
 const table = (head, rows) => `<div class="card scroll"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}">Keine Einträge.</td></tr>`}</table></div>`;
@@ -11,6 +11,27 @@ const personName = id => { const p = by('persons', id); return p ? p.first + ' '
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
 const belegUrl = id => new URL('../beleg/?id=' + id, location.href).href;
 const lines = () => priced(cart, discount);
+// Ermäßigung auf Strafen: nur Admin, mit Ursache, Begründung, Unterschrift und PIN. Gilt 10 Minuten und nur für genau diesen Warenkorb.
+const fineKey = () => discount + '|' + cart.filter(l => l.type === 'fine').map(l => l.id).sort().join(',');
+const needsFineApproval = () => discount > 0 && cart.some(l => l.type === 'fine');
+const approvalOk = () => !!fineApproval && fineApproval.key === fineKey() && Date.now() - new Date(fineApproval.at) < 10 * 60e3;
+const CAUSES = ['Kulanz', 'Einspruch stattgegeben', 'Irrtum bei der Erfassung', 'Härtefall', 'Sonstiges'];
+function fineDialog() {
+  const ids = cart.filter(l => l.type === 'fine').map(l => l.id), pct = discount;
+  form(`Strafen-Ermäßigung ${pct} % freigeben (${ids.join(', ')})`, [
+    { n: 'cause', l: 'Ursache', t: 'select', o: CAUSES, v: CAUSES[0] },
+    { n: 'text', l: 'Begründung (mindestens 10 Zeichen)', t: 'area', req: 1 },
+    ...confirmFields()
+  ], async v => {
+    if (!admin()) throw Error('Ermäßigung auf Strafen darf nur ein Admin freigeben.');
+    if (v.text.length < 10) throw Error('Die Begründung ist zu kurz.');
+    if (discount !== pct) throw Error('Der Rabatt wurde währenddessen geändert. Bitte neu starten.');
+    const c = await confirmPin(v);
+    fineApproval = { key: fineKey(), percent: pct, fines: ids, cause: v.cause, text: v.text, by: me.no, byName: me.name, sig: c.staffSig, at: now() };
+    audit('Strafen-Ermäßigung freigegeben', ids.join(','), pct + ' % · ' + v.cause);
+    render();
+  }, 'Freigeben');
+}
 // Lagerartikel haben die ID LG-<Lager-ID>; Name und Barcode kommen live aus dem Lager.
 const lagerId = id => id.startsWith('LG-') ? id.slice(3) : null;
 const barcodeOf = i => i.ext_barcode || i.code;
@@ -116,13 +137,19 @@ function payDialog(sum, signature) {
   });
 }
 async function pay() {
+  if (needsFineApproval()) {
+    if (!admin()) throw Error('Rabatt auf Strafen darf nur ein Admin freigeben. Rabatt auf 0 % setzen oder als Admin anmelden.');
+    const open = cart.find(l => l.type === 'fine' && objected(l.id));
+    if (open) throw Error(`Zu ${open.id} läuft ein Einspruch. Erst in Visitor Control entscheiden, dann ermäßigen.`);
+    if (!approvalOk()) return fineDialog();
+  }
   const sold = soldFromLager(cart);
   if (sold.length) await L.precheck(sold);
   const signature = cart.some(l => l.type === 'article') ? await askSignature() : '';
   if (signature === null) return;
   const res = await payDialog(total(lines()), signature);
   if (!res) return push();
-  cart = []; discount = 0; discountBy = null; render(); done(res);
+  cart = []; discount = 0; discountBy = null; fineApproval = null; render(); done(res);
 }
 
 // Rabatt: bis 20 % frei, darüber nur mit Admin-PIN.
@@ -181,10 +208,10 @@ async function checkout(code, card, given, signature) {
     const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0');
     const base = { day: today(), createdAt: now(), discount, total: sum, change };
     t.set(F.doc(db, 'counters', saleRef), { n });
-    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, lager, discountBy: discount > 20 ? discountBy : null });
+    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, lager, discountBy: discount > 20 ? discountBy : null, fineApproval: needsFineApproval() ? fineApproval : null });
     t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat }) => ({ name, qty, price, sum, vat })), payments: payments.map(({ method, amount }) => ({ method, amount })), cancelled: false });
     stock.forEach(([ref, s]) => t.update(ref, { stock: s }));
-    fines.forEach(ref => t.update(ref, { status: 'Bezahlt', changedBy: me.no, changedAt: now() }));
+    l.filter(x => x.type === 'fine').forEach(x => t.update(F.doc(db, 'payments', x.id), { status: x.sum === 0 ? 'Erledigt' : 'Bezahlt', changedBy: me.no, changedAt: now(), paidAt: now(), paidAmount: x.sum, discountPercent: discount, discountReason: discount && fineApproval ? fineApproval.cause + ': ' + fineApproval.text : null, discountBy: discount && fineApproval ? fineApproval.by : null, saleNo: no, receiptUrl: belegUrl(receiptId) }));
     if (voucher) t.update(F.doc(db, 'pos_vouchers', code), { rest: voucher.rest - payments[0].amount });
     sold.forEach(g => t.set(F.doc(db, 'pos_vouchers', g.code), { value: g.value, rest: g.value, createdAt: now(), createdBy: me.no, sale: no }));
     return { no, payments, change, sum, lines: l, discount };
@@ -243,7 +270,7 @@ async function cancel(sale) {
     t.update(F.doc(db, 'pos_receipts', s.receiptId), { cancelled: true });
     stock.forEach(([ref, n]) => t.update(ref, { stock: n }));
     vouchers.forEach(([ref, rest]) => t.update(ref, { rest }));
-    s.lines.filter(x => x.type === 'fine').forEach(x => t.update(F.doc(db, 'payments', x.id), { status: 'Offen', changedBy: me.no, changedAt: now() }));
+    s.lines.filter(x => x.type === 'fine').forEach(x => t.update(F.doc(db, 'payments', x.id), { status: 'Offen', changedBy: me.no, changedAt: now(), paidAt: null, paidAmount: null, discountPercent: null, discountReason: null, discountBy: null, saleNo: null, receiptUrl: null }));
   });
   audit('Storno', sale.id);
   push();
@@ -326,8 +353,8 @@ const views = {
       <aside class="card"><h2>Warenkorb</h2>${l.map((x, i) => `<div class="line"><span>${esc(x.name)}<small>${eur(x.price)}</small></span>
         <span>${x.type === 'article' ? btn('−', () => { if (--cart[i].qty < 1) cart.splice(i, 1); changed(); }, 'sec') + ' ' + x.qty + ' ' + btn('+', () => { cart[i].qty++; changed(); }, 'sec') : btn('✕', () => { cart.splice(i, 1); changed(); }, 'sec')}</span><b>${eur(x.sum)}</b></div>`).join('') || '<p>Leer</p>'}
       <p>Rabatt: ${[0, 5, 10, 20].map(p => btn(p + ' %', () => { discount = p; discountBy = null; changed(); }, p === discount ? '' : 'sec')).join('')}${btn(discount > 20 ? discount + ' % ✓' : 'Anderer …', discountDialog, discount > 20 ? '' : 'sec')}</p>
-      ${discount ? `<p class="muted">Zwischensumme ${eur(gross)}</p><p class="ok">Rabatt ${discount} %: −${eur(gross - total(l))}</p>` : ''}
-      <p class="total">${eur(total(l))}</p>${l.length ? btn('Bezahlen', pay, 'big') + btn('Warenkorb leeren', () => { cart = []; discount = 0; discountBy = null; changed(); }, 'bad') : ''}</aside></div>`;
+      ${discount ? `<p class="muted">Zwischensumme ${eur(gross)}</p><p class="ok">Rabatt ${discount} %: −${eur(gross - total(l))}</p>` : ''}${needsFineApproval() ? (approvalOk() ? `<p class="ok">Strafen-Ermäßigung freigegeben: ${esc(fineApproval.cause)}</p>` : '<p class="err">Ermäßigung auf Strafen braucht Freigabe (Admin, PIN, Ursache, Unterschrift). Sie wird beim Bezahlen abgefragt.</p>') : ''}
+      <p class="total">${eur(total(l))}</p>${l.length ? btn('Bezahlen', pay, 'big') + btn('Warenkorb leeren', () => { cart = []; discount = 0; discountBy = null; fineApproval = null; changed(); }, 'bad') : ''}</aside></div>`;
   },
   Strafen: () => table(['Verstoß', 'Person', 'Grund', 'Betrag', ''], openFines().map(v => [esc(v.id) + '<br>' + de(v.createdAt), esc(personName(v.personId)), esc(v.code + ' – ' + v.title) + (objected(v.id) ? '<br><b class="err">Einspruch läuft</b>' : ''), eur(Math.round(v.amount * 100)), btn('Kassieren', () => addFine(v))])),
   Artikel: () => (admin() ? btn('+ Neuer Artikel', () => editArticle()) : '') + table(['Name', 'Kategorie', 'Preis', 'Barcode', 'Bestand', ''], arts().filter(a => !lagerId(a.id)).map(a => [esc(a.name), esc(a.category), eur(a.price), esc(a.barcode), a.stock === null ? '–' : a.stock <= a.min ? `<b class="err">${a.stock}</b>` : a.stock,

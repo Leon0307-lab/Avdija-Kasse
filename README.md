@@ -5,8 +5,7 @@ Nutzt dasselbe Firebase-Projekt und dieselben Mitarbeiterkonten wie Visitor Cont
 
 1. **Sicherung:** In Visitor Control den JSON-Export ausführen. Bisherige Firestore-Regeln in eine Textdatei kopieren.
 2. **GitHub Pages:** Repository `Avdija-Kasse` > Settings > Pages > Deploy from a branch > `main`, `/ (root)` > Save.
-3. **Firebase > Firestore > Regeln:** Inhalt von `firestore.rules` aus diesem Repository einfügen > Veröffentlichen.
-   Diese Datei enthält auch die Regeln für Visitor Control. Danach nicht mehr die alte Datei von dort veröffentlichen.
+3. **Firebase > Firestore > Regeln:** Die maßgebliche Datei ist `firestore.rules` im Repository **Visitor-control**. Die Kopie hier ist identisch. Inhalt einfügen > Veröffentlichen.
 4. **Anzeige-Konto:** Authentication > Nutzer hinzufügen: `anzeige@visitor-control.local`, langes Passwort.
    UID kopieren. Firestore > Sammlung `displays` > Dokument-ID = UID > Feld `name` (string) `iPad 2`.
 5. **iPad 1:** https://leon0307-lab.github.io/Avdija-Kasse/kasse/ (Anmeldung wie in Visitor Control)
@@ -31,6 +30,18 @@ Bei jedem Warenverkauf unterschreibt der Kunde auf iPad 2. Das Entnahmeprotokoll
   Beide iPads zeigen Zwischensumme, Rabatt und Gesamtbetrag sofort. Der Verkauf speichert, wer freigegeben hat.
 - **Bezahlen:** Bar, Karte oder Bar + Karte. Geldscheine und Münzen antippen, die Anzeige zeigt Rückgeld oder den Fehlbetrag.
   Gutscheincode scannen oder tippen. Kunde sieht auf iPad 2 die Zahlung live.
+
+## Ermäßigung auf Strafen
+Der Rabatt gilt auch für Strafen. Beim Bezahlen verlangt die Kasse dafür eine Freigabe:
+1. nur Rolle **Admin**
+2. Ursache aus der Liste und Begründung (mindestens 10 Zeichen)
+3. Unterschrift und eigene **PIN**
+4. keine Ermäßigung, solange ein **Einspruch** läuft
+5. Freigabe gilt 10 Minuten und nur für genau diesen Warenkorb und Rabatt
+6. Eintrag im Audit-Protokoll, Freigabe samt Unterschrift im Verkauf gespeichert
+
+Bei 100 % bekommt die Strafe den Status **Erledigt**, sonst **Bezahlt**. In Visitor Control stehen dann gezahlter Betrag,
+Ermäßigung, Ursache und ein Link auf den Kassenbeleg. Storno setzt die Strafe wieder auf **Offen**.
 
 ## Strafen
 Verstoß in Visitor Control mit Maßnahme **Zahlungsaufforderung** und Betrag im Katalog anlegen.

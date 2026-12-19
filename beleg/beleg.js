@@ -15,8 +15,8 @@ async function run() {
   if (!s.exists()) return wrap('<p>Beleg nicht gefunden.</p>');
   const r = s.data();
   wrap(`<h2>Beleg ${esc(r.no)}${r.cancelled ? ' – STORNIERT' : ''}</h2><p>${de(r.createdAt)}</p>
-    <table>${r.lines.map(l => `<tr><td>${l.qty} × ${esc(l.name)}</td><td style="text-align:right">${eur(l.sum)}</td></tr>`).join('')}</table><p class="total">${eur(r.total)}</p>
+    <table>${r.lines.map(l => `<tr><td>${l.qty} × ${esc(l.name)}${l.sum !== l.price * l.qty ? `<br><small>statt ${eur(l.price * l.qty)} (${r.discount} % Ermäßigung)</small>` : ''}</td><td style="text-align:right">${eur(l.sum)}</td></tr>`).join('')}</table><p class="total">${eur(r.total)}</p>
     ${vatSummary(r.lines).map(v => `<p>USt ${v.vat} %: netto ${eur(v.net)}, Steuer ${eur(v.tax)}</p>`).join('')}
-    ${r.payments.map(p => `<p>${esc(p.method)}: ${eur(p.amount)}</p>`).join('')}<p>Rückgeld: ${eur(r.change)}</p><p><small>Interner Beleg ohne TSE-Signatur.</small></p>`);
+    ${r.payments.map(p => `<p>${esc(p.method)}: ${eur(p.amount)}</p>`).join('')}${r.total === 0 ? '<p>Kein Zahlbetrag.</p>' : `<p>Rückgeld: ${eur(r.change)}</p>`}<p><small>Interner Beleg ohne TSE-Signatur.</small></p>`);
 }
 run().catch(e => el.textContent = 'Beleg kann nicht geladen werden: ' + e.message);
