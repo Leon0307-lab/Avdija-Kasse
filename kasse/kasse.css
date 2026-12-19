@@ -8,3 +8,14 @@ button{min-height:44px;touch-action:manipulation}
 @media(max-width:800px){.pos{grid-template-columns:1fr}}
 @media(prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#181d25;--line:#2c3440;--anth:#e6e9ee;--navy:#8fb4ff}button,.btn{background:#24477d}header{background:#141c2b}input,select,textarea,dialog{background:#181d25;color:#e6e9ee}}
 @media print{.noprint,header{display:none!important}.printlogo{display:block;width:180px}:root{--bg:#fff;--card:#fff;--anth:#000;--navy:#10233f}}
+dialog.pay{width:min(760px,96vw)}
+.seg{display:flex;gap:6px;margin:8px 0}.seg button{flex:1;min-height:52px;font-size:18px}
+.sum{width:100%;font-size:18px;margin:8px 0}.sum td:last-child{text-align:right}
+.missing{font-size:30px;font-weight:700;text-align:right;color:#a32020}
+.money{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:8px;margin:10px 0}.money button{min-height:68px;font-size:19px;font-weight:700;margin:0}
+.money .note{background:#2f7d4f}.money .coin{background:#9a6b12;border-radius:34px}
+.np{display:grid;grid-template-columns:repeat(3,68px);gap:6px}.np button{min-height:60px;font-size:24px;margin:0;padding:0}
+.npbox{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start;margin:10px 0}.npval{font-size:26px;font-weight:700;min-height:38px}
+.hits{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.hits .tile{min-height:70px}.hits .big{grid-column:1/-1;margin:0}
+.ok{color:#1a7f45;font-weight:700}.muted{opacity:.7}
+.hits p{grid-column:1/-1;margin:0}

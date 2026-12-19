@@ -24,14 +24,17 @@ function sign(d) {
     catch (e) { $('.err').textContent = 'Senden fehlgeschlagen: ' + e.message; }
   };
 }
+const payBlock = p => `<div class="card" style="text-align:center"><h2>Zahlung: ${esc(p.method)}</h2>${p.voucher ? `<p>Gutschein: −${eur(p.voucher)}</p>` : ''}${p.card ? `<p>Karte: ${eur(p.card)}</p>` : ''}${p.cashDue ? `<p>Bar zu zahlen: ${eur(p.cashDue)}</p>` : ''}${p.received ? `<p>Erhalten: ${eur(p.received)}</p>` : ''}${p.cashDue && p.received ? (p.missing ? `<p class="err">Es fehlen noch ${eur(p.missing)}</p>` : `<p class="change">Rückgeld: <b>${eur(p.change)}</b></p>`) : ''}</div>`;
 async function show(d) {
   if (d?.state === 'sign') return sign(d);
   const logo = '<img src="../img/logo.png" alt="Avdija IT & Digitalservice" style="max-width:min(420px,80vw)">';
   if (!d || d.state === 'idle') return el.innerHTML = `<main style="text-align:center;padding-top:15vh;background:#fff;color:#10233f;min-height:100vh">${logo}<h1 style="color:#10233f">Herzlich willkommen</h1></main>`;
+  const gross = d.gross ?? d.lines.reduce((s, l) => s + l.price * l.qty, 0), saving = d.saving ?? gross - d.total;
   const qr = d.receipt ? await QR.toDataURL(d.receipt, { width: 320 }) : '';
   el.innerHTML = `<main style="max-width:800px;margin:auto"><h1>${d.state === 'done' ? 'Vielen Dank!' : 'Ihr Einkauf'}</h1>
     <div class="card">${d.lines.map(l => `<div class="line"><span>${esc(l.name)}<small>${l.qty} × ${eur(l.price)}</small></span><span></span><b>${eur(l.sum)}</b></div>`).join('')}
-    ${d.discount ? `<p>Rabatt auf Artikel: ${d.discount} %</p>` : ''}<p>Zwischensumme ohne Rabatt: ${eur(d.lines.reduce((s, l) => s + l.price * l.qty, 0))}</p><p class="total">${eur(d.total)}</p></div>
+    ${d.discount ? `<p>Zwischensumme: ${eur(gross)}</p><p class="ok" style="font-size:22px">Rabatt ${d.discount} %: −${eur(saving)}</p>` : ''}<p class="total">${eur(d.total)}</p></div>
+    ${d.pay && d.state !== 'done' ? payBlock(d.pay) : ''}
     ${d.state === 'done' ? `<div class="card" style="text-align:center">${d.payments.map(p => `<p>${p.method}: ${eur(p.amount)}</p>`).join('')}<p>Rückgeld: <b>${eur(d.change)}</b></p>${qr ? `<img src="${qr}" alt="QR-Code zum digitalen Beleg" width="240"><p>Digitaler Beleg</p>` : ''}</div>` : ''}</main>`;
 }
 A.setPersistence(auth, A.browserLocalPersistence);

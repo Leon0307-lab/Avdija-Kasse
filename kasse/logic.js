@@ -30,3 +30,15 @@ export function allocate(sold, stock) {
     return lines;
   });
 }
+// Geldscheine und Münzen zum Antippen: [Cent, Beschriftung, Art]
+export const DENOMS = [[20000, '200 €', 'note'], [10000, '100 €', 'note'], [5000, '50 €', 'note'], [2000, '20 €', 'note'], [1000, '10 €', 'note'], [500, '5 €', 'note'],
+  [200, '2 €', 'coin'], [100, '1 €', 'coin'], [50, '50 Cent', 'coin'], [20, '20 Cent', 'coin'], [10, '10 Cent', 'coin'], [5, '5 Cent', 'coin'], [2, '2 Cent', 'coin'], [1, '1 Cent', 'coin']];
+// Aufteilung einer Zahlung: erst Gutschein, dann Karte, Rest bar. Alles in Cent.
+export function cashState(sum, voucherRest, method, cardInput, given) {
+  const voucher = Math.min(voucherRest || 0, sum), rest = sum - voucher;
+  const card = method === 'Karte' ? rest : method === 'Gemischt' ? Math.max(0, Math.min(rest, Number.isFinite(cardInput) ? cardInput : 0)) : 0;
+  const cashDue = rest - card, received = method === 'Karte' ? 0 : given;
+  return { voucher, rest, card, cashDue, received, change: Math.max(0, received - cashDue), missing: Math.max(0, cashDue - received) };
+}
+// Artikel, deren Barcode auf die eingegebenen Ziffern endet (ab 2 Ziffern).
+export const lastDigits = (list, digits) => digits.length < 2 ? [] : list.filter(a => String(a.barcode || '').endsWith(digits));

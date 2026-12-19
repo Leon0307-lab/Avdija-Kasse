@@ -1,8 +1,8 @@
-import { $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form } from '../js/core.js';
-import { cents, eur, priced, total, split, vatSummary } from './logic.js';
+import { $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form, confirmPin } from '../js/core.js';
+import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDigits } from './logic.js';
 import * as L from './lager.js';
 
-const S = {}; let view = 'Kasse', cart = [], discount = 0, search = '', cat = 'Alle', actions = [], range = null, report = null;
+const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, pad = '', search = '', cat = 'Alle', actions = [], range = null, report = null;
 const admin = () => me.role === 'admin';
 const btn = (label, fn, cls = '') => `<button class="${cls}" data-a="${actions.push(fn) - 1}">${label}</button>`;
 const table = (head, rows) => `<div class="card scroll"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}">Keine Einträge.</td></tr>`}</table></div>`;
@@ -23,8 +23,8 @@ const reloadLager = async () => { try { await L.load(); } catch (e) { console.er
 
 // ---------- Kundenanzeige ----------
 function push(extra = {}) {
-  const l = lines();
-  F.setDoc(F.doc(db, 'pos_display', 'main'), { state: cart.length ? 'cart' : 'idle', lines: l.map(({ name, qty, price, sum }) => ({ name, qty, price, sum })), discount, total: total(l), payments: [], change: 0, receipt: '', at: now(), ...extra })
+  const l = lines(), gross = l.reduce((s, x) => s + x.price * x.qty, 0);
+  F.setDoc(F.doc(db, 'pos_display', 'main'), { state: cart.length ? 'cart' : 'idle', lines: l.map(({ name, qty, price, sum }) => ({ name, qty, price, sum })), discount, gross, saving: gross - total(l), total: total(l), payments: [], change: 0, receipt: '', at: now(), ...extra })
     .catch(e => alert('Kundenanzeige: ' + e.message));
 }
 const changed = () => { push(); render(); };
@@ -67,19 +67,95 @@ function askSignature(extra) {
     stop = F.onSnapshot(F.doc(db, 'pos_display', 'main'), s => { const x = s.data(); if (x?.signatureFor === signId) end(x.signature); });
   });
 }
+function payDialog(sum, signature) {
+  return new Promise(resolve => {
+    let method = 'Bar', given = 0, taps = [], busy = false;
+    const d = document.createElement('dialog'); d.className = 'pay';
+    d.innerHTML = `<h2>Bezahlen: ${eur(sum)}</h2>
+      <label>Gutscheincode (scannen oder tippen, optional)</label><input id="pv" autocomplete="off" autocapitalize="characters"><p id="pvi" class="muted"></p>
+      <div class="seg">${[['Bar', 'Bar'], ['Karte', 'Karte'], ['Gemischt', 'Bar + Karte']].map(([m, t]) => `<button type="button" data-m="${m}">${t}</button>`).join('')}</div>
+      <div id="pcard" hidden><label>Betrag per Karte in € (erst am Terminal bestätigen lassen)</label><input id="pc" inputmode="decimal" autocomplete="off"></div>
+      <div id="pdyn"></div><p class="err"></p><button class="big" id="pok">Verkauf abschließen</button><button class="sec" id="px">Abbrechen</button>`;
+    document.body.append(d); d.showModal();
+    const q = s => d.querySelector(s);
+    const voucher = () => { const code = q('#pv').value.trim().toUpperCase(); return { code, doc: code ? by('pos_vouchers', code) : null }; };
+    const calc = () => { const v = voucher(); return { v, ...cashState(sum, v.doc ? v.doc.rest : 0, method, cents(q('#pc').value || '0'), given) }; };
+    const refresh = () => {
+      const s = calc(), cash = method !== 'Karte' && s.cashDue > 0;
+      d.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('sec', b.dataset.m !== method));
+      q('#pcard').hidden = method !== 'Gemischt';
+      q('#pvi').textContent = !s.v.code ? '' : s.v.doc ? `Guthaben ${eur(s.v.doc.rest)}, eingelöst: ${eur(s.voucher)}` : 'Gutschein nicht gefunden.';
+      q('#pdyn').innerHTML = `<table class="sum">${s.voucher ? `<tr><td>Gutschein</td><td>−${eur(s.voucher)}</td></tr>` : ''}${s.card ? `<tr><td>Karte</td><td>${eur(s.card)}</td></tr>` : ''}
+        <tr><td>Bar zu zahlen</td><td><b>${eur(s.cashDue)}</b></td></tr>${cash ? `<tr><td>Erhalten</td><td><b>${eur(s.received)}</b></td></tr>` : ''}</table>
+        ${cash ? `<div class="${s.missing ? 'missing' : 'change'}">${s.missing ? 'Es fehlen ' + eur(s.missing) : 'Rückgeld ' + eur(s.change)}</div>
+        <div class="money">${DENOMS.map(([c, t, kind]) => `<button type="button" class="${kind}" data-d="${c}">${t}</button>`).join('')}</div>
+        <div><button type="button" class="sec" data-fit>Passend</button><button type="button" class="sec" data-undo>Letzte zurück</button><button type="button" class="bad" data-zero>Zurücksetzen</button></div>` : ''}`;
+      push({ pay: { method: method === 'Gemischt' ? 'Bar + Karte' : method, voucher: s.voucher, card: s.card, cashDue: s.cashDue, received: cash ? s.received : 0, change: cash ? s.change : 0, missing: cash ? s.missing : 0 } });
+    };
+    d.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.m) method = b.dataset.m;
+      else if (b.dataset.d) taps.push(+b.dataset.d);
+      else if (b.hasAttribute('data-fit')) taps = [calc().cashDue];
+      else if (b.hasAttribute('data-undo')) taps.pop();
+      else if (b.hasAttribute('data-zero')) taps = [];
+      else return;
+      given = taps.reduce((x, c) => x + c, 0); refresh();
+    });
+    q('#pv').oninput = q('#pc').oninput = refresh;
+    const end = r => { d.onclose = null; d.close(); d.remove(); resolve(r); };
+    q('#px').onclick = () => end(null); d.onclose = () => end(null);
+    q('#pok').onclick = async () => {
+      if (busy) return; busy = true; q('#pok').disabled = true; q('.err').textContent = '';
+      try {
+        const s = calc(); if (s.v.code && !s.v.doc) throw Error('Gutschein nicht gefunden.');
+        end(await checkout(s.v.code, s.card, s.received, signature));
+      } catch (e) { q('.err').textContent = e.message; busy = false; q('#pok').disabled = false; }
+    };
+    refresh();
+  });
+}
 async function pay() {
-  const sum = total(lines()), sold = soldFromLager(cart);
+  const sold = soldFromLager(cart);
   if (sold.length) await L.precheck(sold);
   const signature = cart.some(l => l.type === 'article') ? await askSignature() : '';
   if (signature === null) return;
-  form('Bezahlen: ' + eur(sum), [
-    { n: 'voucher', l: 'Gutscheincode (scannen, optional)' },
-    { n: 'card', l: 'Betrag per Karte in € (erst am Terminal bestätigen lassen)' },
-    { n: 'given', l: 'Bar erhalten in €' }
-  ], async v => {
-    const res = await checkout(v.voucher.toUpperCase(), v.card ? cents(v.card) : 0, v.given ? cents(v.given) : 0, signature);
-    cart = []; discount = 0; render(); done(res);
-  }, 'Verkauf abschließen');
+  const res = await payDialog(total(lines()), signature);
+  if (!res) return push();
+  cart = []; discount = 0; discountBy = null; render(); done(res);
+}
+
+// Rabatt: bis 20 % frei, darüber nur mit Admin-PIN.
+const keysHtml = ks => ks.map(k => `<button type="button" class="${k === 'C' || k === '⌫' ? 'bad' : 'sec'}" data-k="${k}">${k}</button>`).join('');
+function discountDialog() {
+  let v = '';
+  const d = document.createElement('dialog');
+  d.innerHTML = `<h2>Rabatt in Prozent</h2><div class="npval" id="dv">0 %</div><div class="np">${keysHtml([1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0, '⌫'])}</div>
+    <div id="dpin" hidden><label>PIN zur Freigabe (über 20 %, nur Admin)</label><input id="dp" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+    <p class="err"></p><button class="big" id="dok">Übernehmen</button><button class="sec" id="dx">Abbrechen</button>`;
+  document.body.append(d); d.showModal();
+  const q = s => d.querySelector(s), upd = () => { q('#dv').textContent = (v || '0') + ' %'; q('#dpin').hidden = !(+v > 20); };
+  d.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { const k = b.dataset.k; v = (k === 'C' ? '' : k === '⌫' ? v.slice(0, -1) : String(+(v + k))).slice(0, 3); upd(); });
+  q('#dx').onclick = () => d.close(); d.onclose = () => d.remove();
+  q('#dok').onclick = async () => {
+    try {
+      const n = +(v || 0); if (!(n >= 0 && n <= 100)) throw Error('Rabatt muss zwischen 0 und 100 % liegen.');
+      if (n > 20) {
+        if (!admin()) throw Error('Rabatt über 20 % darf nur ein Admin freigeben.');
+        await confirmPin({ pin: q('#dp').value, staffSig: null });
+        discountBy = me.no; audit('Rabatt über 20 % freigegeben', me.no, n + ' %');
+      } else discountBy = null;
+      discount = n; d.close(); changed();
+    } catch (e) { q('.err').textContent = e.message; }
+  };
+}
+
+// Ziffernblock: letzte Ziffern des Barcodes eingeben, Treffer antippen.
+function padHtml(hits) {
+  const key = n => btn(n, () => { pad = (pad + n).slice(0, 6); render(); }, 'sec');
+  const tail = a => esc(a.barcode.slice(0, -pad.length)) + '<b>' + esc(pad) + '</b>';
+  return `<div class="card npbox"><div><div class="npval">${pad ? '… ' + esc(pad) : 'Letzte Ziffern'}</div><div class="np">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(key).join('')}${btn('C', () => { pad = ''; render(); }, 'bad')}${key(0)}${btn('⌫', () => { pad = pad.slice(0, -1); render(); }, 'bad')}</div></div>
+    <div class="hits">${pad.length < 2 ? '<p class="muted">Mindestens 2 Ziffern eingeben, zum Beispiel die letzten 3 oder 4.</p>' : hits.length ? hits.map(a => btn(`${esc(a.name)}<small>${tail(a)} · ${eur(a.price)}</small>`, () => { pad = ''; add(a); }, hits.length === 1 ? 'tile big' : 'tile')).join('') : '<p>Kein Artikel mit diesen Endziffern.</p>'}</div></div>`;
 }
 async function checkout(code, card, given, signature) {
   const l = lines(), sum = total(l), saleRef = 'BON-' + today().slice(0, 4), receiptId = crypto.randomUUID();
@@ -105,7 +181,7 @@ async function checkout(code, card, given, signature) {
     const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0');
     const base = { day: today(), createdAt: now(), discount, total: sum, change };
     t.set(F.doc(db, 'counters', saleRef), { n });
-    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, lager });
+    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, lager, discountBy: discount > 20 ? discountBy : null });
     t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat }) => ({ name, qty, price, sum, vat })), payments: payments.map(({ method, amount }) => ({ method, amount })), cancelled: false });
     stock.forEach(([ref, s]) => t.update(ref, { stock: s }));
     fines.forEach(ref => t.update(ref, { status: 'Bezahlt', changedBy: me.no, changedAt: now() }));
@@ -243,14 +319,15 @@ const views = {
   Kasse() {
     const all = arts(), cats = ['Favoriten', 'Alle', ...new Set(all.map(a => a.category))];
     const q = search.toLowerCase(), shown = all.filter(a => q ? (a.name + ' ' + a.barcode).toLowerCase().includes(q) : cat === 'Alle' || (cat === 'Favoriten' ? a.fav : a.category === cat));
-    const l = lines();
+    const l = lines(), gross = l.reduce((x, i) => x + i.price * i.qty, 0), numpad = padHtml(lastDigits(all, pad).slice(0, 8));
     return `<div class="pos"><section><input id="scan" placeholder="Barcode scannen oder suchen, dann Enter" value="${esc(search)}">
       <div>${cats.map(c => btn(esc(c), () => { cat = c; search = ''; render(); }, c === cat ? '' : 'sec')).join('')}</div>
-      <div class="tiles">${shown.map(a => btn(`${esc(a.name)}<small>${eur(a.price)}${lagerId(a.id) ? (L.online ? ' · Lager: ' + L.available(lagerId(a.id)) : ' · Lager nicht verbunden') : a.stock !== null && a.stock <= a.min ? ' · nur ' + a.stock : ''}</small>`, () => add(a), 'tile')).join('') || '<p>Keine Artikel. Unter „Artikel“ anlegen.</p>'}</div></section>
+      ${numpad}<div class="tiles">${shown.map(a => btn(`${esc(a.name)}<small>${eur(a.price)}${lagerId(a.id) ? (L.online ? ' · Lager: ' + L.available(lagerId(a.id)) : ' · Lager nicht verbunden') : a.stock !== null && a.stock <= a.min ? ' · nur ' + a.stock : ''}</small>`, () => add(a), 'tile')).join('') || '<p>Keine Artikel. Unter „Artikel“ anlegen.</p>'}</div></section>
       <aside class="card"><h2>Warenkorb</h2>${l.map((x, i) => `<div class="line"><span>${esc(x.name)}<small>${eur(x.price)}</small></span>
         <span>${x.type === 'article' ? btn('−', () => { if (--cart[i].qty < 1) cart.splice(i, 1); changed(); }, 'sec') + ' ' + x.qty + ' ' + btn('+', () => { cart[i].qty++; changed(); }, 'sec') : btn('✕', () => { cart.splice(i, 1); changed(); }, 'sec')}</span><b>${eur(x.sum)}</b></div>`).join('') || '<p>Leer</p>'}
-      <p>Rabatt: ${[0, 5, 10, 20].map(p => btn(p + ' %', () => { discount = p; changed(); }, p === discount ? '' : 'sec')).join('')}</p>
-      <p class="total">${eur(total(l))}</p>${l.length ? btn('Bezahlen', pay, 'big') + btn('Warenkorb leeren', () => { cart = []; discount = 0; changed(); }, 'bad') : ''}</aside></div>`;
+      <p>Rabatt: ${[0, 5, 10, 20].map(p => btn(p + ' %', () => { discount = p; discountBy = null; changed(); }, p === discount ? '' : 'sec')).join('')}${btn(discount > 20 ? discount + ' % ✓' : 'Anderer …', discountDialog, discount > 20 ? '' : 'sec')}</p>
+      ${discount ? `<p class="muted">Zwischensumme ${eur(gross)}</p><p class="ok">Rabatt ${discount} %: −${eur(gross - total(l))}</p>` : ''}
+      <p class="total">${eur(total(l))}</p>${l.length ? btn('Bezahlen', pay, 'big') + btn('Warenkorb leeren', () => { cart = []; discount = 0; discountBy = null; changed(); }, 'bad') : ''}</aside></div>`;
   },
   Strafen: () => table(['Verstoß', 'Person', 'Grund', 'Betrag', ''], openFines().map(v => [esc(v.id) + '<br>' + de(v.createdAt), esc(personName(v.personId)), esc(v.code + ' – ' + v.title) + (objected(v.id) ? '<br><b class="err">Einspruch läuft</b>' : ''), eur(Math.round(v.amount * 100)), btn('Kassieren', () => addFine(v))])),
   Artikel: () => (admin() ? btn('+ Neuer Artikel', () => editArticle()) : '') + table(['Name', 'Kategorie', 'Preis', 'Barcode', 'Bestand', ''], arts().filter(a => !lagerId(a.id)).map(a => [esc(a.name), esc(a.category), eur(a.price), esc(a.barcode), a.stock === null ? '–' : a.stock <= a.min ? `<b class="err">${a.stock}</b>` : a.stock,

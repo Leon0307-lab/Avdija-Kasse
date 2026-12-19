@@ -25,6 +25,13 @@ Am Lagersystem selbst wird nichts geändert.
 Bei jedem Warenverkauf unterschreibt der Kunde auf iPad 2. Das Entnahmeprotokoll erhält den Vermerk
 „Verkauf über die Kasse an den Customer“. Storno bucht den Bestand als Zugang zurück.
 
+## Bedienung
+- **Ziffernblock:** letzte 3 oder 4 Ziffern des Barcodes tippen, Treffer antippen.
+- **Rabatt:** 5, 10 und 20 % sofort. „Anderer …“ erlaubt jeden Wert bis 100 %, über 20 % nur ein Admin mit seiner PIN.
+  Beide iPads zeigen Zwischensumme, Rabatt und Gesamtbetrag sofort. Der Verkauf speichert, wer freigegeben hat.
+- **Bezahlen:** Bar, Karte oder Bar + Karte. Geldscheine und Münzen antippen, die Anzeige zeigt Rückgeld oder den Fehlbetrag.
+  Gutscheincode scannen oder tippen. Kunde sieht auf iPad 2 die Zahlung live.
+
 ## Strafen
 Verstoß in Visitor Control mit Maßnahme **Zahlungsaufforderung** und Betrag im Katalog anlegen.
 Er erscheint in der Kasse unter **Strafen**. Nach dem Bezahlen steht er in Visitor Control auf „Bezahlt“.
