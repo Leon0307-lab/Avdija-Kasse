@@ -4,7 +4,7 @@ import * as A from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'
 import * as F from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const app = initializeApp(firebaseConfig);
-export const auth = A.getAuth(app), db = F.getFirestore(app);
+export const auth = A.getAuth(app), db = F.initializeFirestore(app, { ignoreUndefinedProperties: true });
 export let me = null;
 export const $ = (s, r = document) => r.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -96,6 +96,7 @@ export function form(title, fields, onSave, okText = 'Speichern') {
   const d = document.createElement('dialog');
   d.innerHTML = `<h2>${esc(title)}</h2>` + fields.map(f => {
     const v = esc(f.v ?? ''), a = `name="${f.n}"`;
+    if (f.t === 'hidden') return `<p class="muted">${esc(f.l)}</p><input type="hidden" name="${f.n}" value="">`;
     const input = f.t === 'select' ? `<select ${a}>${f.o.map(o => { const [val, txt] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${val === f.v ? 'selected' : ''}>${esc(txt)}</option>`; }).join('')}</select>`
       : f.t === 'area' ? `<textarea ${a}>${v}</textarea>` : f.t === 'sig' ? `<canvas class="sig" data-sig="${f.n}"></canvas><button type="button" class="sec" data-clear="${f.n}">Feld leeren</button>`
       : `<input ${a} type="${f.t || 'text'}" ${f.t === 'file' ? 'accept="image/*"' : `value="${v}"`}>`;

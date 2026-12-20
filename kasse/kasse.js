@@ -3,6 +3,7 @@ import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDi
 import * as L from './lager.js';
 import * as E from './etiketten.js';
 
+const FINE_TEXT = 'Ich bestätige die Angaben und versuche, den Fehler in Zukunft zu vermeiden. Ich akzeptiere, dass bei Wiederholungen die Strafe höher ausfallen kann als im Katalog.';
 const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, fineApproval = null, pad = '', search = '', cat = 'Alle', actions = [], range = null, report = null;
 const admin = () => me.role === 'admin';
 const btn = (label, fn, cls = '') => `<button class="${cls}" data-a="${actions.push(fn) - 1}">${label}</button>`;
@@ -82,7 +83,7 @@ function askSignature(extra) {
   push({ ...extra, state: 'sign', signId });
   return new Promise(resolve => {
     const d = document.createElement('dialog'); let stop;
-    d.innerHTML = '<h2>Warte auf Unterschrift</h2><p>Der Kunde unterschreibt jetzt auf der Anzeige.</p><button class="sec">Abbrechen</button>';
+    d.innerHTML = `<h2>Warte auf Unterschrift</h2><p>Die Person unterschreibt jetzt auf der Anzeige.</p>${extra?.statement ? `<p class="muted">${esc(extra.statement)}</p>` : ''}<button class="sec">Abbrechen</button>`;
     document.body.append(d); d.showModal();
     const end = sig => { stop?.(); d.onclose = null; d.close(); d.remove(); if (!sig) push(); resolve(sig); };
     d.querySelector('button').onclick = () => end(null); d.onclose = () => end(null);
@@ -146,7 +147,9 @@ async function pay() {
   }
   const sold = soldFromLager(cart);
   if (sold.length) await L.precheck(sold);
-  const signature = cart.some(l => l.type === 'article') ? await askSignature() : '';
+  const hasFine = cart.some(l => l.type === 'fine');
+  const signature = hasFine ? await askSignature({ title: 'Strafe: bitte lesen und unterschreiben', statement: FINE_TEXT, who: 'der Person' })
+    : cart.some(l => l.type === 'article') ? await askSignature() : '';
   if (signature === null) return;
   const res = await payDialog(total(lines()), signature);
   if (!res) return push();
@@ -209,7 +212,7 @@ async function checkout(code, card, given, signature) {
     const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0');
     const base = { day: today(), createdAt: now(), discount, total: sum, change };
     t.set(F.doc(db, 'counters', saleRef), { n });
-    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, lager, discountBy: discount > 20 ? discountBy : null, fineApproval: needsFineApproval() ? fineApproval : null });
+    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, statement: l.some(x => x.type === 'fine') ? FINE_TEXT : null, lager, discountBy: discount > 20 ? discountBy : null, fineApproval: needsFineApproval() ? fineApproval : null });
     t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat }) => ({ name, qty, price, sum, vat })), payments: payments.map(({ method, amount }) => ({ method, amount })), cancelled: false });
     stock.forEach(([ref, s]) => t.update(ref, { stock: s }));
     l.filter(x => x.type === 'fine').forEach(x => t.update(F.doc(db, 'payments', x.id), { status: x.sum === 0 ? 'Erledigt' : 'Bezahlt', changedBy: me.no, changedAt: now(), paidAt: now(), paidAmount: x.sum, discountPercent: discount, discountReason: discount && fineApproval ? fineApproval.cause + ': ' + fineApproval.text : null, discountBy: discount && fineApproval ? fineApproval.by : null, saleNo: no, receiptUrl: belegUrl(receiptId) }));
@@ -453,6 +456,89 @@ function labView() {
     <p class="muted">Beim Drucken „Tatsächliche Größe“ / 100 % wählen, nicht „An Seite anpassen“. Erst auf normales Papier testen.</p></section></div>`;
 }
 
+// ---------- Inventur ----------
+const INV_KEY = 'avdija-inventur';
+let inv = (() => { try { return JSON.parse(localStorage.getItem(INV_KEY) || 'null'); } catch { return null; } })(), invList = null, invOpen = null, invErr = '', invMsg = '';
+const invSave = () => { try { inv ? localStorage.setItem(INV_KEY, JSON.stringify(inv)) : localStorage.removeItem(INV_KEY); } catch { /* ohne Speicher weiter */ } };
+const invSoll = a => lagerId(a.id) ? (L.online ? L.available(lagerId(a.id)) : null) : (a.stock ?? null);
+const invRows = () => arts().map(a => ({ a, soll: invSoll(a) })).filter(r => r.soll !== null).sort((x, y) => x.a.name.localeCompare(y.a.name, 'de'));
+async function loadInv() {
+  invList = [];
+  try { const s = await F.getDocs(F.collection(db, 'pos_inventories')); invList = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.id.localeCompare(a.id)); invErr = ''; }
+  catch (e) { invErr = 'Berichte konnten nicht geladen werden (' + e.message + '). Sind die neuen Firestore-Regeln veröffentlicht?'; }
+  render();
+}
+function invScan(code) {
+  invMsg = ''; if (!code) return;
+  const rows = invRows(), up = code.toUpperCase();
+  let hit = rows.filter(r => r.a.barcode === code || r.a.id === up);
+  if (!hit.length && /^\d{3,}$/.test(code)) hit = rows.filter(r => (r.a.barcode || '').endsWith(code));
+  if (hit.length !== 1) invMsg = hit.length ? 'Mehrere Treffer, bitte genauer eingeben.' : 'Kein Artikel mit Bestand gefunden: ' + code;
+  else inv.counts[hit[0].a.id] = (inv.counts[hit[0].a.id] || 0) + 1;
+  invSave(); render(); $('#invscan')?.focus();
+}
+const setCount = (id, v) => { inv.counts[id] = Math.max(0, Math.min(99999, v | 0)); invSave(); render(); };
+function invCountView() {
+  const rows = invRows(), counted = rows.filter(r => inv.counts[r.a.id] !== undefined), diffs = counted.filter(r => inv.counts[r.a.id] !== r.soll);
+  return `<section class="card"><h2>Inventur läuft</h2><p class="muted">Gestartet ${esc(de(inv.startedAt))}. Barcode scannen zählt 1 hoch; nur Artikel mit Bestand werden gezählt. Lager-Artikel werden nur verglichen, nichts wird im Lagersystem gebucht.</p>
+    <input id="invscan" placeholder="Barcode scannen oder letzte Ziffern" autocomplete="off">${invMsg ? `<p class="err">${esc(invMsg)}</p>` : ''}
+    ${rows.map(r => { const c = inv.counts[r.a.id], d = c === undefined ? null : c - r.soll;
+      return `<div class="line labrow"><span>${esc(r.a.name)}<small>${esc(r.a.barcode || r.a.id)} · Soll ${r.soll}${lagerId(r.a.id) ? ' (Lager)' : ''}</small></span><span class="stepper">${d === null ? '' : `<b class="${d ? 'bad-t' : 'ok'}">${d > 0 ? '+' : ''}${d}</b>`}${btn('−', () => setCount(r.a.id, (c || 0) - 1), 'sec')}${btn(c === undefined ? '–' : String(c), () => { const v = prompt('Gezählt: ' + r.a.name, c ?? ''); if (v !== null && v !== '') setCount(r.a.id, parseInt(v, 10) || 0); }, 'num sec')}${btn('+', () => setCount(r.a.id, (c || 0) + 1), 'sec')}</span></div>`; }).join('') || '<p>Keine Artikel mit Bestand.</p>'}
+    <p><b>${counted.length}</b> von ${rows.length} gezählt, <b>${diffs.length}</b> mit Abweichung.</p>
+    ${btn('Bericht erstellen', invCreateDialog, 'big')}${btn('Zählung verwerfen', () => { if (confirm('Zählung wirklich verwerfen?')) { inv = null; invSave(); render(); } }, 'bad')}</section>`;
+}
+function invCreateDialog() {
+  const rows = invRows(), counted = rows.filter(r => inv.counts[r.a.id] !== undefined);
+  if (!counted.length) return alert('Noch nichts gezählt.');
+  const diffs = counted.filter(r => inv.counts[r.a.id] !== r.soll).length;
+  form(`Inventurbericht freigeben: ${me.no} ${me.name || ''}`.trim(), [
+    { n: 'info', l: `${counted.length} Artikel gezählt, ${diffs} Abweichung(en), ${rows.length - counted.length} nicht gezählt. Freigabe mit deiner Mitarbeiternummer (${me.no}), Unterschrift und PIN.`, t: 'hidden' },
+    { n: 'note', l: 'Bemerkung (optional)', t: 'area' }, ...confirmFields()
+  ], async v => {
+    const c = await confirmPin(v), no = await nextNo('INV');
+    const doc = { no, day: today(), createdAt: now(), status: 'Berichtet', applied: false, by: me.no, byName: me.name || '', sig: c.staffSig, note: v.note || '', lagerOnline: L.online, uncounted: rows.length - counted.length,
+      lines: counted.map(r => ({ id: r.a.id, name: r.a.name, barcode: r.a.barcode || '', src: lagerId(r.a.id) ? 'Lager' : 'Kasse', soll: r.soll, ist: inv.counts[r.a.id], price: r.a.price })) };
+    await F.setDoc(F.doc(db, 'pos_inventories', no), doc);
+    audit('Inventurbericht freigegeben', no, `${counted.length} gezählt, ${diffs} Abweichungen`);
+    inv = null; invSave(); invList = null; invOpen = { id: no, ...doc }; render();
+  }, 'Bericht freigeben');
+}
+function invReportView(r) {
+  const diff = r.lines.filter(l => l.ist !== l.soll), worth = diff.reduce((s, l) => s + (l.ist - l.soll) * l.price, 0), canApply = !r.applied && diff.some(l => l.src === 'Kasse');
+  return `<section class="card"><img class="printlogo" src="../img/logo.png" alt="" hidden><h2>Inventurbericht ${esc(r.no)}</h2>
+    <p>${esc(r.day)} · Freigegeben von ${esc(r.by)} ${esc(r.byName)}${r.note ? '<br>Bemerkung: ' + esc(r.note) : ''}<br>Status: <b>${esc(r.status)}</b></p>
+    <table class="sum"><tr><th>Artikel</th><th>Quelle</th><th>Soll</th><th>Ist</th><th>Diff</th></tr>${r.lines.map(l => `<tr><td>${esc(l.name)}<br><small>${esc(l.barcode)}</small></td><td>${esc(l.src)}</td><td>${l.soll}</td><td>${l.ist}</td><td><b class="${l.ist === l.soll ? '' : 'bad-t'}">${l.ist - l.soll > 0 ? '+' : ''}${l.ist - l.soll}</b></td></tr>`).join('')}</table>
+    <p>${diff.length} Abweichung(en), Wert der Differenz ${eur(worth)}${r.uncounted ? `, ${r.uncounted} Artikel nicht gezählt` : ''}.<br>Lager-Artikel werden nur berichtet, im Lagersystem wird nichts geändert.</p>
+    <p>Unterschrift Mitarbeiter:<br><img src="${esc(r.sig)}" alt="Unterschrift" style="max-width:300px;border-bottom:1px solid #999"></p>
+    ${r.applied ? `<p class="ok">Bestand angepasst am ${esc(de(r.appliedAt))} von ${esc(r.appliedBy)} ${esc(r.appliedByName || '')}: ${(r.appliedLines || []).map(x => `${esc(x.name)} ${x.von} → ${x.nach}`).join('; ') || 'keine Änderung nötig'}.<br><img src="${esc(r.appliedSig)}" alt="Unterschrift" style="max-width:300px;border-bottom:1px solid #999"></p>` : ''}
+    <p class="noprint">${btn('Drucken', () => window.print(), 'sec')}${canApply ? btn('Bestand anpassen (zweite Freigabe)', () => invApplyDialog(r), '') : ''}${btn('Zurück', () => { invOpen = null; invList = null; render(); }, 'sec')}</p></section>`;
+}
+function invApplyDialog(r) {
+  const targets = r.lines.filter(l => l.src === 'Kasse' && l.ist !== l.soll);
+  form(`Bestand anpassen: ${me.no} ${me.name || ''}`.trim(), [
+    { n: 'info', l: `${targets.length} Kasse-Artikel werden auf den gezählten Wert gesetzt (Verkäufe seit der Zählung werden berücksichtigt). Freigabe mit Mitarbeiternummer ${me.no}, Unterschrift und PIN.`, t: 'hidden' }, ...confirmFields()
+  ], async v => {
+    const c = await confirmPin(v), ref = F.doc(db, 'pos_inventories', r.id);
+    const out = await F.runTransaction(db, async t => {
+      const cur = await t.get(ref); if (!cur.exists() || cur.data().applied) throw Error('Dieser Bericht wurde schon angewendet.');
+      const reads = []; for (const l of targets) reads.push([l, await t.get(F.doc(db, 'pos_articles', l.id))]);
+      const res = [];
+      for (const [l, s] of reads) { if (!s.exists() || s.data().stock === null) continue; const von = s.data().stock, nach = Math.max(0, l.ist + (von - l.soll)); t.update(F.doc(db, 'pos_articles', l.id), { stock: nach }); res.push({ id: l.id, name: l.name, von, nach }); }
+      t.update(ref, { applied: true, status: 'Bestand angepasst', appliedBy: me.no, appliedByName: me.name || '', appliedAt: now(), appliedSig: c.staffSig, appliedLines: res });
+      return res;
+    });
+    audit('Inventur: Bestand angepasst', r.id, out.map(x => `${x.id} ${x.von}→${x.nach}`).join(', '));
+    invOpen = { ...r, applied: true, status: 'Bestand angepasst', appliedBy: me.no, appliedByName: me.name || '', appliedAt: now(), appliedSig: c.staffSig, appliedLines: out }; invList = null; render();
+  }, 'Bestand anpassen');
+}
+function invView() {
+  if (invOpen) return invReportView(invOpen);
+  if (invList === null) loadInv();
+  const past = (invList || []).map(r => `<div class="line"><span>${esc(r.no)}<small>${esc(r.day)} · ${esc(r.by)} · ${esc(r.status)}</small></span><span></span>${btn('Öffnen', () => { invOpen = r; render(); }, 'sec')}</div>`).join('');
+  return (inv ? invCountView() : `<section class="card"><h2>Inventur</h2><p>Ablauf: zählen, Bericht mit Mitarbeiternummer, Unterschrift und PIN freigeben, danach in einem zweiten Schritt (wieder mit Unterschrift und PIN) den Bestand anpassen.</p>${btn('Inventur starten', () => { inv = { startedAt: now(), counts: {} }; invSave(); render(); }, 'big')}</section>`)
+    + `<section class="card"><h2>Frühere Berichte</h2>${invErr ? `<p class="err">${esc(invErr)}</p>` : ''}${past || '<p class="muted">Noch keine.</p>'}</section>`;
+}
+
 // ---------- Ansichten ----------
 const views = {
   Kasse() {
@@ -472,6 +558,7 @@ const views = {
   Artikel: () => (admin() ? btn('+ Neuer Artikel', () => editArticle()) : '') + table(['Name', 'Kategorie', 'Preis', 'Barcode', 'Bestand', ''], arts().filter(a => !lagerId(a.id)).map(a => [esc(a.name), esc(a.category), eur(a.price), esc(a.barcode), a.stock === null ? '–' : a.stock <= a.min ? `<b class="err">${a.stock}</b>` : a.stock,
     admin() ? btn('Bearbeiten', () => editArticle(a), 'sec') + btn('Löschen', async () => { if (confirm(a.name + ' löschen?')) await update('pos_articles', a.id, { active: false }); }, 'bad') : ''])) + lagerView(),
   Etiketten: labView,
+  Inventur: invView,
   Gutscheine: () => btn('Gutschein verkaufen', sellVoucher) + table(['Code', 'Wert', 'Restguthaben', 'Ausgestellt', ''], (S.pos_vouchers || []).map(g => [g.id, eur(g.value), eur(g.rest), de(g.createdAt), btn('Drucken', () => window.open('../beleg/?gutschein=' + g.id + '&wert=' + g.value), 'sec')])),
   Berichte() {
     const d = today(), monday = new Date(); monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
@@ -490,9 +577,11 @@ const views = {
 };
 function render() {
   actions = [];
-  const typing = document.activeElement?.id === 'scan', typingLab = document.activeElement?.id === 'labq', body = views[view](), n = openFines().length;
+  const typing = document.activeElement?.id === 'scan', typingLab = document.activeElement?.id === 'labq', typingInv = document.activeElement?.id === 'invscan', body = views[view](), n = openFines().length;
   $('#app').innerHTML = `<header class="noprint">${Object.keys(views).map(v => btn(v + (v === 'Strafen' && n ? ` <em>${n}</em>` : ''), () => { view = v; render(); }, v === view ? 'on' : '')).join('')}<span>${esc(me.name)}</span>${btn('Abmelden', async () => { cart = []; push(); await logout(); }, 'sec')}</header><main>${body}</main>`;
   document.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { try { await actions[b.dataset.a](); } catch (e) { alert('Fehler: ' + e.message); } });
+  const iv = $('#invscan');
+  if (iv) { iv.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); invScan(iv.value.trim()); } }; if (typingInv) iv.focus(); }
   const lq = $('#labq');
   if (lq) { lq.oninput = () => { lab.q = lq.value; render(); }; if (typingLab) { lq.focus(); lq.setSelectionRange(lq.value.length, lq.value.length); } }
   document.querySelectorAll('.sheet [data-cell]').forEach(el => el.onclick = () => { lab.start = +el.dataset.cell; lab.page = 0; render(); });

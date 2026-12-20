@@ -15,7 +15,8 @@ function sign(d) {
   signing = d.signId;
   el.innerHTML = `<main style="max-width:800px;margin:auto"><h1>${esc(d.title || 'Bitte unterschreiben')}</h1>
     <div class="card">${d.lines.map(l => `<div class="line"><span>${l.qty} × ${esc(l.name)}</span><span></span><b>${eur(l.sum)}</b></div>`).join('')}<p class="total">${eur(d.total)}</p></div>
-    <p>Unterschrift Kunde 1</p><canvas class="sig"></canvas><p class="err"></p><button class="big" id="ok">Bestätigen</button><button class="sec" id="clear">Feld leeren</button></main>`;
+    ${d.statement ? `<div class="card"><p style="font-size:20px">${esc(d.statement)}</p></div>` : ''}
+    <p>Unterschrift ${esc(d.who || 'Kunde 1')}</p><canvas class="sig"></canvas><p class="err"></p><button class="big" id="ok">Bestätigen</button><button class="sec" id="clear">Feld leeren</button></main>`;
   const pad = sigPad($('canvas'));
   $('#clear').onclick = pad.clear;
   $('#ok').onclick = async () => {

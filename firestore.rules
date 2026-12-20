@@ -44,6 +44,8 @@ service cloud.firestore {
     match /pos_receipts/{id} { allow get: if true; allow create: if emp(); allow update: if admin() && only(['cancelled']); }
     match /pos_display/{id} { allow read: if emp() || display(); allow write: if emp();
       allow update: if display() && only(['signature','signatureFor']); }
+    match /pos_inventories/{id} { allow read, create: if emp();
+      allow update: if emp() && resource.data.applied == false && only(['applied','status','appliedBy','appliedByName','appliedAt','appliedSig','appliedLines']); }
     match /pos_cash/{id} { allow read, create: if emp(); }
   }
 }

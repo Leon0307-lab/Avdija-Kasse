@@ -55,7 +55,13 @@ Ansicht **Etiketten**: Anzahl je Artikel wählen (− / + oder auf die Zahl tipp
 - **Polybags:** Ist das Lager verbunden und gibt es dort einen Artikel mit „Polybag“ im Namen, fragt die Kasse vor dem Drucken, ob so viele Polybags entnommen werden sollen wie Etiketten (Anzahl änderbar). Bei Ja: Lagerort und Artikel sind vorgegeben, du wählst Person, Bemerkung, Unterschrift. Gebucht wird über dieselbe Lager-Funktion wie bei der normalen Entnahme, sie erscheint dort als normale Entnahme. Bei Nein wird nur gedruckt.
 - Das PDF wird im Browser gebaut (`kasse/etiketten.js`), ohne externe Bibliothek.
 
+## Inventur
+
+Ansicht **Inventur**: starten, Artikel mit Bestand zählen (Barcode scannen zählt 1 hoch, oder +/−/Zahl antippen). Gezählt wird nur, was einen Bestand hat. Dann **Bericht erstellen** und freigeben mit Mitarbeiternummer (kommt automatisch aus der Anmeldung), Unterschrift und PIN. Der Bericht steht als `pos_inventories/INV-…` in Firestore und lässt sich drucken. Erst ein **zweiter Schritt** („Bestand anpassen“, wieder Unterschrift und PIN) setzt den Bestand der Kasse-Artikel auf den gezählten Wert (Verkäufe seit der Zählung werden berücksichtigt) und ist nur einmal möglich. Lager-Artikel werden nur im Bericht verglichen, im Lagersystem wird nichts gebucht. **Dafür müssen die neuen Firestore-Regeln veröffentlicht werden** (Datei `firestore.rules`, Abschnitt `pos_inventories`).
+
 ## Strafen
+
+Jede Strafe wird auf der Anzeige unterschrieben, mit dem Satz „Ich bestätige die Angaben und versuche, den Fehler in Zukunft zu vermeiden. Ich akzeptiere, dass bei Wiederholungen die Strafe höher ausfallen kann als im Katalog.“ Auch bei 100 % Rabatt (0,00 €). Der Satz wird im Verkauf mitgespeichert.
 Verstoß in Visitor Control mit Maßnahme **Zahlungsaufforderung** und Betrag im Katalog anlegen.
 Er erscheint in der Kasse unter **Strafen**. Nach dem Bezahlen steht er in Visitor Control auf „Bezahlt“.
 Storno setzt ihn wieder auf „Offen“.

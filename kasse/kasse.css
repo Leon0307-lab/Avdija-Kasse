@@ -27,3 +27,4 @@ dialog.pay{width:min(760px,96vw)}
 button:disabled{opacity:.5}
 @media(max-width:900px){.lab{grid-template-columns:1fr}}
 @media print{.lab{display:block}}
+.bad-t{color:#c0392b}
