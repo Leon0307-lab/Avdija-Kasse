@@ -2,6 +2,7 @@ import QR from 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm';
 import * as A from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { $, esc, auth, db, F, sigPad } from '../js/core.js';
 import { eur } from '../kasse/logic.js';
+import { logoBg } from '../js/logobg.js';
 
 // Eigenes Konto ohne Mitarbeiterrechte: darf laut Regeln nur die Anzeige lesen.
 const el = $('#app'); let stop, signing = '';
@@ -19,17 +20,24 @@ const bon = (d, title) => {
 };
 const brand = '<div class="brand"><img src="../img/logo.png" alt="Avdija IT & Digitalservice"></div>';
 function sign(d) {
-  if (d.signatureFor === d.signId) return el.innerHTML = '<div class="thankssign"><h1>Danke für die Unterschrift</h1></div>';
+  if (d.signatureFor === d.signId) return el.innerHTML = '<div class="thankssign"><div class="check">✓</div><h1>Danke für die Unterschrift</h1></div>';
   if (signing === d.signId) return; // Zeichnung nicht durch Aktualisierungen löschen
   signing = d.signId;
-  el.innerHTML = `<main class="shell">${bon(d, d.title || 'Bitte unterschreiben')}<aside class="side">${brand}<div class="signbox">
-    ${d.statement ? `<p class="stmt">${esc(d.statement)}</p>` : ''}<label>Unterschrift ${esc(d.who || 'Kunde 1')}</label><canvas class="sig"></canvas><p class="err"></p>
-    <div class="row"><button class="sec" id="clear">Leeren</button><button id="ok">Bestätigen</button></div></div></aside></main>`;
-  const pad = sigPad($('canvas'));
-  $('#clear').onclick = pad.clear;
+  el.innerHTML = `<div class="stage"><div class="logobg"></div><main class="shell">${bon(d, d.title || 'Bitte unterschreiben')}<aside class="side">${brand}<div class="signbox glow">
+    <p class="shimmer">Bitte hier unterschreiben</p>${d.statement ? `<p class="stmt">${esc(d.statement)}</p>` : ''}<label>Unterschrift ${esc(d.who || 'Kunde 1')}</label>
+    <div class="padwrap"><canvas class="sig"></canvas><svg class="penhint" viewBox="0 0 300 80" preserveAspectRatio="xMidYMid meet"><path d="M10 55 C 40 5, 60 5, 70 40 S 100 75, 120 35 S 150 10, 170 45 S 210 70, 235 30 L 290 28"/></svg></div><p class="err"></p>
+    <div class="row"><button class="sec" id="clear">Leeren</button><button id="ok">Bestätigen</button></div></div></aside></main></div>`;
+  logoBg(el.querySelector('.logobg'), '../img/logo.png');
+  const cv = $('canvas'), pad = sigPad(cv), ref = F.doc(db, 'pos_display', 'main'); let t = null;
+  const live = () => { clearTimeout(t); t = null; const g = pad.data(); F.updateDoc(ref, { signature: g }).catch(() => {}); };
+  cv.addEventListener('pointerdown', () => el.querySelector('.penhint')?.classList.add('gone'));
+  cv.addEventListener('pointermove', () => { if (!t) t = setTimeout(live, 450); });
+  cv.addEventListener('pointerup', live);
+  $('#clear').onclick = () => { pad.clear(); live(); };
   $('#ok').onclick = async () => {
     const signature = pad.data(); if (!signature) return $('.err').textContent = 'Bitte zuerst unterschreiben.';
-    try { await F.updateDoc(F.doc(db, 'pos_display', 'main'), { signature, signatureFor: d.signId }); }
+    clearTimeout(t);
+    try { await F.updateDoc(ref, { signature, signatureFor: d.signId }); }
     catch (e) { $('.err').textContent = 'Senden fehlgeschlagen: ' + e.message; }
   };
 }

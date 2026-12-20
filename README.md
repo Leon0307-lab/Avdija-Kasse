@@ -61,7 +61,7 @@ Ansicht **Inventur**: starten, Artikel mit Bestand zählen (Barcode scannen zäh
 
 ## Strafen
 
-Jede Strafe wird auf der Anzeige unterschrieben, mit dem Satz „Ich bestätige die Angaben und versuche, den Fehler in Zukunft zu vermeiden. Ich akzeptiere, dass bei Wiederholungen die Strafe höher ausfallen kann als im Katalog.“ Auch bei 100 % Rabatt (0,00 €). Der Satz wird im Verkauf mitgespeichert.
+Jede Strafe wird auf der Anzeige unterschrieben, mit dem Satz „Ich bestätige die Angaben und versuche, den Fehler in Zukunft zu vermeiden. Ich akzeptiere, dass bei Wiederholungen die Strafe höher ausfallen kann als im Katalog.“ Auch bei 100 % Rabatt (0,00 €). Der Satz wird im Verkauf mitgespeichert. Während unterschrieben wird, sieht die Kasse die Unterschrift live und bei Strafen daneben die Unterschriftsprobe der Person (Admin: aus den Unterschriftenproben, sonst die Unterschrift aus dem Ausweisantrag). Erst nach „Stimmt überein, freigeben“ geht es zum Bezahlen, das Ergebnis steht im Verkauf (`signatureCheck`). Die Anzeige zeigt dabei eine Animation mit dem Logo als Hintergrund.
 Verstoß in Visitor Control mit Maßnahme **Zahlungsaufforderung** und Betrag im Katalog anlegen.
 Er erscheint in der Kasse unter **Strafen**. Nach dem Bezahlen steht er in Visitor Control auf „Bezahlt“.
 Storno setzt ihn wieder auf „Offen“.

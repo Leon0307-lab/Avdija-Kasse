@@ -39,3 +39,20 @@ button:disabled{opacity:.5}
 .invrow.ok{border-color:#1a7f45}.invrow.diff{border-color:#c0392b;background:#fff4f2}.invname small,.invsoll small{display:block;opacity:.65;font-size:12px}.invsoll{text-align:center}.invsoll b{font-size:20px}
 .badge{text-align:center;border-radius:99px;padding:4px 8px;font-weight:700;background:#e3e8f0}.badge.ok{background:#d9f2e2;color:#1a7f45}.badge.diff{background:#fbd9d4;color:#c0392b}
 @media(max-width:700px){.invrow{grid-template-columns:1fr auto}}
+
+dialog.signwait{width:min(1000px,96vw);max-height:94vh;overflow:hidden;background:radial-gradient(900px 500px at 70% -10%,#24477c,#10233f 60%,#0b1830);color:#fff;position:relative;padding:0}
+dialog.signwait::backdrop{background:#000b}
+.signwait .swin{position:relative;z-index:1;padding:22px;max-height:94vh;overflow:auto}.signwait h2{color:#fff;margin:0}.signwait .muted{color:#cdd8ea}
+.signwait .dots i{font-style:normal;animation:dt 1.2s infinite;display:inline-block}.signwait .dots i:nth-child(2){animation-delay:.2s}.signwait .dots i:nth-child(3){animation-delay:.4s}
+@keyframes dt{0%,60%,100%{transform:none;opacity:.3}30%{transform:translateY(-6px);opacity:1}}
+.signwait h2.fin .dots{display:none}
+.swgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:12px 0}
+.swgrid figure{margin:0;background:#fff;color:#10233f;border-radius:14px;padding:12px}.swgrid figcaption{font-weight:700;margin-bottom:6px}.swgrid figcaption small{font-weight:400;opacity:.7}
+.swgrid img.sample{display:block;width:100%;height:auto;max-height:200px;object-fit:contain;background:#fff;border:1px dashed #b9c3d3;border-radius:8px;margin-bottom:6px}
+.swgrid .none{height:140px;display:grid;place-content:center;color:#778;border:1px dashed #b9c3d3;border-radius:8px}.swgrid .wait{animation:wt 1.6s ease-in-out infinite}@keyframes wt{50%{opacity:.35}}
+.liveFig{box-shadow:0 0 0 4px #4f9bff66;animation:glow2 2s ease-in-out infinite}@keyframes glow2{50%{box-shadow:0 0 0 8px #4f9bff33}}
+.swbtns{display:flex;gap:10px;flex-wrap:wrap}.swbtns button{flex:1;padding:16px;font-size:18px}.swbtns button.ok{background:#1a7f45}
+.signwait .err{color:#ffb4a8}
+[hidden]{display:none!important}
+
+.swbtns button.ok{color:#fff}

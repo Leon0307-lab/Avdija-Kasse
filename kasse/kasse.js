@@ -2,6 +2,7 @@ import { sigPad, $, esc, de, today, now, login, logout, me, db, F, watch, nextNo
 import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDigits } from './logic.js';
 import * as L from './lager.js';
 import * as E from './etiketten.js';
+import { logoBg } from '../js/logobg.js';
 
 const FINE_TEXT = 'Ich bestätige die Angaben und versuche, den Fehler in Zukunft zu vermeiden. Ich akzeptiere, dass bei Wiederholungen die Strafe höher ausfallen kann als im Katalog.';
 const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, fineApproval = null, pad = '', search = '', cat = 'Alle', actions = [], range = null, report = null;
@@ -77,18 +78,55 @@ function scan(code) {
 }
 
 // ---------- Bezahlen ----------
-// Zeigt den Kauf auf iPad 2 und wartet auf die Unterschrift.
-function askSignature(extra) {
-  const signId = crypto.randomUUID();
-  push({ ...extra, state: 'sign', signId });
+// Zeigt den Kauf auf iPad 2 und wartet auf die Unterschrift. Bei Strafen (check) steht die Unterschriftsprobe daneben,
+// und erst nach „Stimmt überein“ geht es weiter.
+let sigCheck = null;
+function askSignature(extra, check = null) {
   return new Promise(resolve => {
-    const d = document.createElement('dialog'); let stop;
-    d.innerHTML = `<h2>Warte auf Unterschrift</h2><p>Die Person unterschreibt jetzt auf der Anzeige.</p>${extra?.statement ? `<p class="muted">${esc(extra.statement)}</p>` : ''}<button class="sec">Abbrechen</button>`;
-    document.body.append(d); d.showModal();
-    const end = sig => { stop?.(); d.onclose = null; d.close(); d.remove(); if (!sig) push(); resolve(sig); };
-    d.querySelector('button').onclick = () => end(null); d.onclose = () => end(null);
-    stop = F.onSnapshot(F.doc(db, 'pos_display', 'main'), s => { const x = s.data(); if (x?.signatureFor === signId) end(x.signature); });
+    const d = document.createElement('dialog'); d.className = 'signwait'; let stop, signId;
+    const fig = (cap, body, cls = '') => `<figure class="${cls}"><figcaption>${cap}</figcaption>${body}</figure>`;
+    d.innerHTML = `<div class="logobg"></div><div class="swin"><h2>Unterschrift läuft<span class="dots"><i>.</i><i>.</i><i>.</i></span></h2>
+      <p class="muted">Die Person unterschreibt jetzt auf der Anzeige.${check ? ' Vergleiche die Unterschrift mit der Probe.' : ''}</p>
+      <div class="swgrid">${(check?.people || []).map(p => fig(`Unterschriftsprobe: ${esc(p.name)}${p.source ? ' <small>(' + esc(p.source) + ')</small>' : ''}`, p.imgs.length ? p.imgs.map(i => `<img class="sample" src="${esc(i)}" alt="Unterschriftsprobe">`).join('') : '<div class="none">Keine Probe gefunden</div>')).join('')}
+        ${fig('Neue Unterschrift (live)', '<img class="sample live" alt="" hidden><div class="none wait">Warte auf Unterschrift …</div>', 'liveFig')}</div>
+      ${extra?.statement ? `<p class="muted stm">${esc(extra.statement)}</p>` : ''}<p class="err"></p>
+      <div class="swbtns"><button class="ok" data-ok hidden>✔ Stimmt überein, freigeben</button><button class="sec" data-again hidden>Neu unterschreiben lassen</button><button class="bad" data-x>Abbrechen</button></div></div>`;
+    document.body.append(d); d.showModal(); logoBg(d.querySelector('.logobg'), '../img/logo.png');
+    const q = s => d.querySelector(s), end = sig => { stop?.(); d.onclose = null; d.close(); d.remove(); if (!sig) push(); resolve(sig); };
+    const show = g => { const im = q('.live'), w = q('.wait'); im.hidden = !g; w.hidden = !!g; if (g) im.src = g; };
+    const start = () => {
+      signId = crypto.randomUUID(); stop?.(); push({ ...extra, state: 'sign', signId });
+      q('[data-ok]').hidden = q('[data-again]').hidden = true; show(null); q('h2').classList.remove('fin');
+      stop = F.onSnapshot(F.doc(db, 'pos_display', 'main'), s => {
+        const x = s.data(); if (!x) return;
+        if (x.signatureFor === signId) {
+          show(x.signature); stop?.();
+          if (!check) return end(x.signature);
+          q('h2').classList.add('fin'); q('[data-ok]').hidden = q('[data-again]').hidden = false;
+          q('[data-ok]').onclick = () => {
+            sigCheck = { ok: true, by: me.no, byName: me.name || '', at: now(), persons: check.people.map(p => ({ id: p.id, sample: p.imgs.length > 0 })) };
+            audit('Unterschrift geprüft', check.people.map(p => p.id).join(','), check.people.every(p => p.imgs.length) ? 'Probe stimmt überein' : 'ohne Probe freigegeben'); end(x.signature);
+          };
+        } else if (x.signature) show(x.signature);
+      });
+    };
+    q('[data-x]').onclick = () => end(null); d.onclose = () => end(null);
+    q('[data-again]').onclick = () => { audit('Unterschrift abgelehnt', check?.people.map(p => p.id).join(',') || '', 'neu unterschreiben lassen'); start(); };
+    start();
   });
+}
+// Unterschriftsproben der Personen zu den Strafen: erst Proben (nur Admin), sonst Unterschrift aus dem Ausweisantrag.
+async function loadSamples(ids) {
+  const out = [];
+  for (const id of ids) {
+    const p = by('persons', id), name = p ? `${p.first || ''} ${p.last || ''}`.trim() : id, get = async col => {
+      try { const s = await F.getDocs(F.query(F.collection(db, col), F.where('personId', '==', id))); return s.docs.map(d => d.data()).filter(x => x.sig).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 2).map(x => x.sig); } catch { return []; }
+    };
+    let imgs = await get('signatureSamples'), source = 'Unterschriftenprobe';
+    if (!imgs.length) { imgs = await get('applications'); source = 'aus dem Ausweisantrag'; }
+    out.push({ id, name, imgs, source: imgs.length ? source : '' });
+  }
+  return out;
 }
 function payDialog(sum, signature) {
   return new Promise(resolve => {
@@ -148,7 +186,9 @@ async function pay() {
   const sold = soldFromLager(cart);
   if (sold.length) await L.precheck(sold);
   const hasFine = cart.some(l => l.type === 'fine');
-  const signature = hasFine ? await askSignature({ title: 'Bitte lesen und unterschreiben', statement: FINE_TEXT, who: 'der Person' })
+  sigCheck = null;
+  const people = hasFine ? await loadSamples([...new Set(cart.filter(l => l.type === 'fine').map(l => by('violations', l.id)?.personId).filter(Boolean))]) : null;
+  const signature = hasFine ? await askSignature({ title: 'Bitte lesen und unterschreiben', statement: FINE_TEXT, who: 'der Person' }, { people })
     : cart.some(l => l.type === 'article') ? await askSignature() : '';
   if (signature === null) return;
   const res = await payDialog(total(lines()), signature);
@@ -212,7 +252,7 @@ async function checkout(code, card, given, signature) {
     const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0');
     const base = { day: today(), createdAt: now(), discount, total: sum, change };
     t.set(F.doc(db, 'counters', saleRef), { n });
-    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, statement: l.some(x => x.type === 'fine') ? FINE_TEXT : null, lager, discountBy: discount > 20 ? discountBy : null, fineApproval: needsFineApproval() ? fineApproval : null });
+    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, statement: l.some(x => x.type === 'fine') ? FINE_TEXT : null, signatureCheck: sigCheck, lager, discountBy: discount > 20 ? discountBy : null, fineApproval: needsFineApproval() ? fineApproval : null });
     t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat }) => ({ name, qty, price, sum, vat })), payments: payments.map(({ method, amount }) => ({ method, amount })), cancelled: false });
     stock.forEach(([ref, s]) => t.update(ref, { stock: s }));
     l.filter(x => x.type === 'fine').forEach(x => t.update(F.doc(db, 'payments', x.id), { status: x.sum === 0 ? 'Erledigt' : 'Bezahlt', changedBy: me.no, changedAt: now(), paidAt: now(), paidAmount: x.sum, discountPercent: discount, discountReason: discount && fineApproval ? fineApproval.cause + ': ' + fineApproval.text : null, discountBy: discount && fineApproval ? fineApproval.by : null, saleNo: no, receiptUrl: belegUrl(receiptId) }));
