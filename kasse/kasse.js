@@ -1,4 +1,4 @@
-import { $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form, confirmPin, confirmFields } from '../js/core.js';
+import { sigPad, $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form, confirmPin, confirmFields } from '../js/core.js';
 import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDigits } from './logic.js';
 import * as L from './lager.js';
 import * as E from './etiketten.js';
@@ -365,6 +365,52 @@ function labPdf() {
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
   if (!window.open(url, '_blank')) location.href = url;
 }
+const polybags = () => L.online ? L.items.filter(i => /poly\s*-?bag/i.test(i.name)) : [];
+// Vor dem Drucken: Polybags für die Verpackung aus dem Lager entnehmen (wie die normale Entnahme im Lagersystem).
+function labPrint() {
+  const bags = polybags(), n = labPlan().pl.count;
+  if (!n || !bags.length) return labPdf();
+  const d = document.createElement('dialog'), requestId = crypto.randomUUID(); let sig, booked = null;
+  const close = () => { d.close(); d.remove(); };
+  const err = t => { d.querySelector('.err').textContent = t || ''; };
+  const step1 = () => {
+    d.innerHTML = `<h2>Polybags entnehmen?</h2><p>Du druckst <b>${n}</b> Etikett${n === 1 ? '' : 'en'}. Für die Verpackung Polybags aus dem Lager entnehmen?</p>
+      ${bags.length > 1 ? `<div><label>Artikel</label><select name="bag">${bags.map(b => `<option value="${esc(b.id)}">${esc(b.name)} (Bestand ${L.available(b.id)})</option>`).join('')}</select></div>` : `<p class="muted">${esc(bags[0].name)}, Bestand ${L.available(bags[0].id)}</p>`}
+      <div><label>Anzahl Polybags</label><input name="qty" type="number" min="1" step="1" value="${n}"></div><p class="err"></p>
+      <button data-yes>Ja, entnehmen</button><button class="sec" data-no>Nein, nur drucken</button><button class="bad" data-x>Abbrechen</button>`;
+    d.querySelector('[data-x]').onclick = close;
+    d.querySelector('[data-no]').onclick = () => { close(); labPdf(); };
+    d.querySelector('[data-yes]').onclick = async () => {
+      const bag = bags.find(b => b.id === (d.querySelector('[name=bag]')?.value || bags[0].id)), qty = parseInt(d.querySelector('[name=qty]').value, 10);
+      if (!(qty >= 1)) return err('Bitte eine Anzahl ab 1 eingeben.');
+      try { const lines = L.planIssue(bag.id, qty, bag.name), names = await L.locationNames(), people = await L.persons(); step2(bag, qty, lines.map(l => `${l.qty} × ${names[l.from] || 'Lagerort'}`).join(', '), people); }
+      catch (e) { err(e.message); }
+    };
+  };
+  const step2 = (bag, qty, from, people) => {
+    d.innerHTML = `<h2>Entnahme ${qty} × ${esc(bag.name)}</h2><p class="muted">Von: ${esc(from)}</p>
+      <div><label>Person *</label><select name="person"><option value="">– wählen –</option>${people.map(p => `<option value="${esc(p.id)}">${esc(p.first_name + ' ' + p.last_name)} (${esc(p.code)})</option>`).join('')}</select></div>
+      <div><label>Bemerkung</label><textarea name="note" rows="2" maxlength="1000">Verpackung der Artikel nach Etikettendruck</textarea></div>
+      <div><label>Unterschrift der Person *</label><canvas class="sig"></canvas><button type="button" class="sec" data-clear>Unterschrift löschen</button></div>
+      <label><input type="checkbox" name="ok"> Die Angaben sind richtig.</label><p class="err"></p>
+      <button data-book>Unterschreiben und buchen</button><button class="sec" data-back>Zurück</button>`;
+    sig = sigPad(d.querySelector('canvas')); const q = s => d.querySelector(s);
+    q('[data-clear]').onclick = () => sig.clear(); q('[data-back]').onclick = step1;
+    q('[name=note]').oninput = () => sig.clear(); q('[name=person]').onchange = () => sig.clear();
+    q('[data-book]').onclick = async () => {
+      const person = q('[name=person]').value, signature = sig.data();
+      if (!person) return err('Bitte eine Person wählen.'); if (!signature) return err('Bitte zuerst unterschreiben.'); if (!q('[name=ok]').checked) return err('Bitte „Die Angaben sind richtig“ bestätigen.');
+      q('[data-book]').disabled = true; err('');
+      try { booked = await L.bookIssue(requestId, bag.id, qty, bag.name, person, signature, q('[name=note]').value.trim()); reloadLager(); step3(); }
+      catch (e) { err(e.message); q('[data-book]').disabled = false; }
+    };
+  };
+  const step3 = () => {
+    d.innerHTML = `<h2>✓ Entnahme gebucht</h2><p>${esc(booked.number)} steht im Lagersystem wie eine normale Entnahme.</p><button data-pdf>PDF öffnen und drucken</button><button class="sec" data-x>Schließen</button>`;
+    d.querySelector('[data-pdf]').onclick = () => { close(); labPdf(); }; d.querySelector('[data-x]').onclick = close;
+  };
+  document.body.append(d); step1(); d.showModal(); d.onclose = () => d.remove();
+}
 function labGeoDialog() {
   const g = lab.geo, n = v => String(v).replace('.', ',');
   form('Maße des Etikettenbogens (mm)', [
@@ -401,8 +447,9 @@ function labView() {
     ${pages > 1 ? `<p class="pager">${btn('‹', () => { lab.page = Math.max(0, pg - 1); render(); }, 'sec')} Seite ${pg + 1} von ${pages} ${btn('›', () => { lab.page = Math.min(pages - 1, pg + 1); render(); }, 'sec')}</p>` : ''}
     <p><b>${pl.count}</b> Etikett${pl.count === 1 ? '' : 'en'} auf <b>${pages}</b> Blatt${pages === 1 ? '' : 'ern'}${items.length ? ` (${items.length} Artikel)` : ''}</p>
     <p>${btn(lab.frame ? 'Rahmen: an (Probedruck)' : 'Rahmen: aus', () => { lab.frame = !lab.frame; labSave(); render(); }, 'sec')}</p>
+    <p class="muted">${L.online ? (polybags().length ? 'Beim Drucken wirst du gefragt, ob Polybags aus dem Lager entnommen werden.' : 'Im Lager wurde kein Artikel „Polybag“ gefunden, deshalb keine Entnahme-Frage.') : 'Lager nicht verbunden (Reiter „Artikel“), deshalb keine Entnahme-Frage.'}</p>
     ${lab.logoErr ? '<p class="err">Logo konnte nicht geladen werden.</p>' : ''}
-    ${pl.count && !err && lab.logo ? btn('PDF öffnen und drucken', labPdf, 'big') : `<button class="big" disabled>${pl.count ? 'Bitte warten …' : 'Erst Anzahl wählen'}</button>`}
+    ${pl.count && !err && lab.logo ? btn('PDF öffnen und drucken', labPrint, 'big') : `<button class="big" disabled>${pl.count ? 'Bitte warten …' : 'Erst Anzahl wählen'}</button>`}
     <p class="muted">Beim Drucken „Tatsächliche Größe“ / 100 % wählen, nicht „An Seite anpassen“. Erst auf normales Papier testen.</p></section></div>`;
 }
 

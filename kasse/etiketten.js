@@ -83,9 +83,13 @@ export function labelPrims(a, g, logoRatio = 1.5) {
   lines.forEach((l, i) => P.push({ t: 'text', x: pad, y: top + i * lead, s: l, size: ns, bold: true, c: INK }));
   // Barcode und Klartext
   const bc = code128(a.code), m = Math.min(0.55 * f + 0.05, inner / (bc.modules + 20)), bwid = bc.modules * m;
-  P.push({ t: 'bars', x: (W - bwid) / 2, y: cy + ch + 1.4 * k, h: 6.8 * k, m, widths: bc.widths, c: [0, 0, 0] });
-  const cs = 6.5 * f, ct = clip(bc.text, cs, false, inner);
-  P.push({ t: 'text', x: (W - textW(ct, cs, false)) / 2, y: H - 1.9 * k, s: ct, size: cs, bold: false, c: GREY });
+  P.push({ t: 'bars', x: (W - bwid) / 2, y: cy + ch + 1.4 * k, h: 6.4 * k, m, widths: bc.widths, c: [0, 0, 0] });
+  // Klartext: die letzten 5 Zeichen groß und fett, falls der Barcode beschädigt ist
+  const txt = bc.text, tail = txt.slice(-5), head = txt.slice(0, -5), hs = 6.5 * f, ts2 = 9.5 * f, base = H - 1.6 * k;
+  const hc = clip(head, hs, false, Math.max(0, inner - textW(tail, ts2, true) - 1 * f)), gap = hc ? 0.8 * f : 0;
+  const total = (hc ? textW(hc, hs, false) + gap : 0) + textW(tail, ts2, true), x0 = (W - total) / 2;
+  if (hc) P.push({ t: 'text', x: x0, y: base, s: hc, size: hs, bold: false, c: GREY });
+  P.push({ t: 'text', x: x0 + (hc ? textW(hc, hs, false) + gap : 0), y: base, s: tail, size: ts2, bold: true, c: [0, 0, 0] });
   return P;
 }
 

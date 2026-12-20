@@ -34,9 +34,9 @@ export async function precheck(sold) {
 }
 const byRequest = async id => check(await db.from('lg_bookings').select('id,number').eq('request_id', id).limit(1))[0];
 // Gleiche request_id bucht nie doppelt; Nachbuchen ist deshalb gefahrlos.
-async function book(requestId, type, lines, signature, note) {
+async function book(requestId, type, lines, signature, note, person) {
   const done = await byRequest(requestId); if (done) return done;
-  check(await db.rpc('lg_book', { p_request_id: requestId, p_type: type, p_person: await customer(), p_signature: signature, p_lines: await lines(), p_note: note, p_due: null }));
+  check(await db.rpc('lg_book', { p_request_id: requestId, p_type: type, p_person: person || await customer(), p_signature: signature, p_lines: await lines(), p_note: note, p_due: null }));
   return byRequest(requestId);
 }
 export async function bookOut(requestId, sold, signature, note) {
@@ -47,4 +47,17 @@ export async function bookBack(requestId, bookingId, signature, note) {
   await load(); if (!online) throw Error('Lager ist nicht verbunden.');
   return book(requestId, 'zugang', async () => check(await db.from('lg_booking_lines').select('item_id,quantity,from_location_id').eq('booking_id', bookingId))
     .map(l => ({ item_id: l.item_id, qty: l.quantity, to: l.from_location_id })), signature, note);
+}
+
+// Entnahme einer Person im Lagersystem (wie die normale Buchung dort): Artikel und Lagerort vorgegeben.
+export const planIssue = (itemId, qty, name) => allocate([{ item_id: itemId, qty, name }], stock);
+export async function persons() {
+  await client(); return check(await db.from('lg_persons').select('id,code,first_name,last_name').eq('archived', false).order('code'));
+}
+export async function locationNames() {
+  try { await client(); return Object.fromEntries(check(await db.from('lg_locations').select('id,name')).map(l => [l.id, l.name])); } catch { return {}; }
+}
+export async function bookIssue(requestId, itemId, qty, name, personId, signature, note) {
+  await load(); if (!online) throw Error('Lager ist nicht verbunden.');
+  return book(requestId, 'entnahme', async () => planIssue(itemId, qty, name), signature, note, personId);
 }

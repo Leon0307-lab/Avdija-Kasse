@@ -51,6 +51,8 @@ Ansicht **Etiketten**: Anzahl je Artikel wählen (− / + oder auf die Zahl tipp
 - Voreingestellt: 3 × 8, 70 × 36 mm, oben 4,5 mm Rand. Zweites Format: 63,5 × 33,9 mm mit Rand. Unter „Maße …“ lässt sich alles in mm einstellen (wird im Browser gespeichert). **Das Raster bitte am echten Bogen nachmessen.**
 - „Rahmen: an“ druckt Linien um jedes Etikett, nur für den Probedruck auf normalem Papier.
 - Drucken mit „Tatsächliche Größe“ / 100 %, nie „An Seite anpassen“, sonst verschiebt sich das Raster.
+- Die letzten 5 Zeichen unter dem Barcode stehen groß und fett, damit man sie bei beschädigtem Barcode findet.
+- **Polybags:** Ist das Lager verbunden und gibt es dort einen Artikel mit „Polybag“ im Namen, fragt die Kasse vor dem Drucken, ob so viele Polybags entnommen werden sollen wie Etiketten (Anzahl änderbar). Bei Ja: Lagerort und Artikel sind vorgegeben, du wählst Person, Bemerkung, Unterschrift. Gebucht wird über dieselbe Lager-Funktion wie bei der normalen Entnahme, sie erscheint dort als normale Entnahme. Bei Nein wird nur gedruckt.
 - Das PDF wird im Browser gebaut (`kasse/etiketten.js`), ohne externe Bibliothek.
 
 ## Strafen
