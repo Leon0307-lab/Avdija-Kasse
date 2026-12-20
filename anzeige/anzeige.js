@@ -9,14 +9,22 @@ function loginForm(msg = '') {
   el.innerHTML = `<div class="login"><img src="../img/logo.png" alt="Logo" width="260"><h2>Kundenanzeige</h2><input id="u" type="email" placeholder="E-Mail des Anzeige-Kontos"><input id="p" type="password" placeholder="Passwort"><button class="big" id="go">Anmelden</button><p class="err">${esc(msg)}</p></div>`;
   $('#go').onclick = () => A.signInWithEmailAndPassword(auth, $('#u').value.trim(), $('#p').value).catch(() => loginForm('Anmeldung fehlgeschlagen.'));
 }
+const n = c => c === 1 ? '1 Artikel' : c + ' Artikel';
+let prevCount = 0;
+const bon = (d, title) => {
+  const gross = d.gross ?? d.lines.reduce((s, l) => s + l.price * l.qty, 0), saving = d.saving ?? gross - d.total, count = d.lines.reduce((s, l) => s + l.qty, 0);
+  return `<section class="bon"><header><h1>${esc(title)}</h1><span class="cnt">${n(count)}</span></header>
+    <ul class="items">${d.lines.map((l, i) => `<li class="${i === d.lines.length - 1 && d.lines.length > prevCount ? 'new' : ''}${/^Vertragsstrafe/.test(l.name) ? ' fine' : ''}"><span class="nm">${esc(l.name)}<small>${l.qty} × ${eur(l.price)}</small></span><span class="am">${eur(l.sum)}</span></li>`).join('')}</ul>
+    <footer>${d.discount ? `<div><span>Zwischensumme</span><span>${eur(gross)}</span></div><div class="save"><span>Rabatt ${d.discount} %</span><span>−${eur(saving)}</span></div>` : ''}<div class="sum"><span>Summe</span><span>${eur(d.total)}</span></div></footer></section>`;
+};
+const brand = '<div class="brand"><img src="../img/logo.png" alt="Avdija IT & Digitalservice"></div>';
 function sign(d) {
-  if (d.signatureFor === d.signId) return el.innerHTML = '<main style="text-align:center;padding-top:20vh"><h1>Danke für die Unterschrift</h1></main>';
+  if (d.signatureFor === d.signId) return el.innerHTML = '<div class="thankssign"><h1>Danke für die Unterschrift</h1></div>';
   if (signing === d.signId) return; // Zeichnung nicht durch Aktualisierungen löschen
   signing = d.signId;
-  el.innerHTML = `<main style="max-width:800px;margin:auto"><h1>${esc(d.title || 'Bitte unterschreiben')}</h1>
-    <div class="card">${d.lines.map(l => `<div class="line"><span>${l.qty} × ${esc(l.name)}</span><span></span><b>${eur(l.sum)}</b></div>`).join('')}<p class="total">${eur(d.total)}</p></div>
-    ${d.statement ? `<div class="card"><p style="font-size:20px">${esc(d.statement)}</p></div>` : ''}
-    <p>Unterschrift ${esc(d.who || 'Kunde 1')}</p><canvas class="sig"></canvas><p class="err"></p><button class="big" id="ok">Bestätigen</button><button class="sec" id="clear">Feld leeren</button></main>`;
+  el.innerHTML = `<main class="shell">${bon(d, d.title || 'Bitte unterschreiben')}<aside class="side">${brand}<div class="signbox">
+    ${d.statement ? `<p class="stmt">${esc(d.statement)}</p>` : ''}<label>Unterschrift ${esc(d.who || 'Kunde 1')}</label><canvas class="sig"></canvas><p class="err"></p>
+    <div class="row"><button class="sec" id="clear">Leeren</button><button id="ok">Bestätigen</button></div></div></aside></main>`;
   const pad = sigPad($('canvas'));
   $('#clear').onclick = pad.clear;
   $('#ok').onclick = async () => {
@@ -25,18 +33,19 @@ function sign(d) {
     catch (e) { $('.err').textContent = 'Senden fehlgeschlagen: ' + e.message; }
   };
 }
-const payBlock = p => `<div class="card" style="text-align:center"><h2>Zahlung: ${esc(p.method)}</h2>${p.voucher ? `<p>Gutschein: −${eur(p.voucher)}</p>` : ''}${p.card ? `<p>Karte: ${eur(p.card)}</p>` : ''}${p.cashDue ? `<p>Bar zu zahlen: ${eur(p.cashDue)}</p>` : ''}${p.received ? `<p>Erhalten: ${eur(p.received)}</p>` : ''}${p.cashDue && p.received ? (p.missing ? `<p class="err">Es fehlen noch ${eur(p.missing)}</p>` : `<p class="change">Rückgeld: <b>${eur(p.change)}</b></p>`) : ''}</div>`;
+const payBlock = p => `<div class="pay"><h2>Zahlung: ${esc(p.method)}</h2>${p.voucher ? `<div class="r"><span>Gutschein</span><span>−${eur(p.voucher)}</span></div>` : ''}${p.card ? `<div class="r"><span>Karte</span><span>${eur(p.card)}</span></div>` : ''}${p.cashDue ? `<div class="r"><span>Bar zu zahlen</span><span>${eur(p.cashDue)}</span></div>` : ''}${p.received ? `<div class="r"><span>Erhalten</span><span>${eur(p.received)}</span></div>` : ''}${p.cashDue && p.received ? (p.missing ? `<div class="miss"><span>Es fehlen noch</span><span>${eur(p.missing)}</span></div>` : `<div class="chg"><span>Rückgeld</span><span>${eur(p.change)}</span></div>`) : ''}</div>`;
 async function show(d) {
   if (d?.state === 'sign') return sign(d);
-  const logo = '<img src="../img/logo.png" alt="Avdija IT & Digitalservice" style="max-width:min(420px,80vw)">';
-  if (!d || d.state === 'idle') return el.innerHTML = `<main style="text-align:center;padding-top:15vh;background:#fff;color:#10233f;min-height:100vh">${logo}<h1 style="color:#10233f">Herzlich willkommen</h1></main>`;
-  const gross = d.gross ?? d.lines.reduce((s, l) => s + l.price * l.qty, 0), saving = d.saving ?? gross - d.total;
-  const qr = d.receipt ? await QR.toDataURL(d.receipt, { width: 320 }) : '';
-  el.innerHTML = `<main style="max-width:800px;margin:auto"><h1>${d.state === 'done' ? 'Vielen Dank!' : 'Ihr Einkauf'}</h1>
-    <div class="card">${d.lines.map(l => `<div class="line"><span>${esc(l.name)}<small>${l.qty} × ${eur(l.price)}</small></span><span></span><b>${eur(l.sum)}</b></div>`).join('')}
-    ${d.discount ? `<p>Zwischensumme: ${eur(gross)}</p><p class="ok" style="font-size:22px">Rabatt ${d.discount} %: −${eur(saving)}</p>` : ''}<p class="total">${eur(d.total)}</p></div>
-    ${d.pay && d.state !== 'done' ? payBlock(d.pay) : ''}
-    ${d.state === 'done' ? `<div class="card" style="text-align:center">${d.payments.map(p => `<p>${p.method}: ${eur(p.amount)}</p>`).join('')}<p>Rückgeld: <b>${eur(d.change)}</b></p>${qr ? `<img src="${qr}" alt="QR-Code zum digitalen Beleg" width="240"><p>Digitaler Beleg</p>` : ''}</div>` : ''}</main>`;
+  signing = '';
+  if (!d || d.state === 'idle') { prevCount = 0; return el.innerHTML = `<main class="idle"><div><img src="../img/logo.png" alt="Avdija IT & Digitalservice"><h1>Herzlich willkommen</h1><div class="bar"></div><p>Avdija IT &amp; Digitalservice</p></div></main>`; }
+  const done = d.state === 'done', qr = d.receipt ? await QR.toDataURL(d.receipt, { width: 360, margin: 1 }) : '';
+  el.innerHTML = `<main class="shell">${bon(d, done ? 'Ihr Beleg' : 'Ihr Einkauf')}<aside class="side">${brand}
+    ${done ? `<div class="thanks"><h1>Vielen Dank!</h1><p>Wir wünschen Ihnen einen schönen Tag.</p></div>
+      ${d.payments.length || d.change ? `<div class="pay">${d.payments.map(p => `<div class="r"><span>${esc(p.method)}</span><span>${eur(p.amount)}</span></div>`).join('')}${d.change ? `<div class="chg"><span>Rückgeld</span><span>${eur(d.change)}</span></div>` : ''}</div>` : ''}
+      ${qr ? `<div class="qr"><img src="${qr}" alt="QR-Code zum digitalen Beleg"><p>Digitaler Beleg: QR-Code scannen</p></div>` : ''}`
+    : `<div class="total"><small>Zu zahlen</small><b>${eur(d.total)}</b></div>${d.pay ? payBlock(d.pay) : ''}`}</aside></main>`;
+  prevCount = d.lines.length;
+  const ul = el.querySelector('.items'); if (ul) ul.scrollTop = ul.scrollHeight;
 }
 A.setPersistence(auth, A.browserLocalPersistence);
 A.onAuthStateChanged(auth, u => {

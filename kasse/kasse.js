@@ -148,7 +148,7 @@ async function pay() {
   const sold = soldFromLager(cart);
   if (sold.length) await L.precheck(sold);
   const hasFine = cart.some(l => l.type === 'fine');
-  const signature = hasFine ? await askSignature({ title: 'Strafe: bitte lesen und unterschreiben', statement: FINE_TEXT, who: 'der Person' })
+  const signature = hasFine ? await askSignature({ title: 'Bitte lesen und unterschreiben', statement: FINE_TEXT, who: 'der Person' })
     : cart.some(l => l.type === 'article') ? await askSignature() : '';
   if (signature === null) return;
   const res = await payDialog(total(lines()), signature);
@@ -458,7 +458,7 @@ function labView() {
 
 // ---------- Inventur ----------
 const INV_KEY = 'avdija-inventur';
-let inv = (() => { try { return JSON.parse(localStorage.getItem(INV_KEY) || 'null'); } catch { return null; } })(), invList = null, invOpen = null, invErr = '', invMsg = '';
+let inv = (() => { try { return JSON.parse(localStorage.getItem(INV_KEY) || 'null'); } catch { return null; } })(), invList = null, invOpen = null, invErr = '', invMsg = '', invFilter = 'Alle', invLast = '';
 const invSave = () => { try { inv ? localStorage.setItem(INV_KEY, JSON.stringify(inv)) : localStorage.removeItem(INV_KEY); } catch { /* ohne Speicher weiter */ } };
 const invSoll = a => lagerId(a.id) ? (L.online ? L.available(lagerId(a.id)) : null) : (a.stock ?? null);
 const invRows = () => arts().map(a => ({ a, soll: invSoll(a) })).filter(r => r.soll !== null).sort((x, y) => x.a.name.localeCompare(y.a.name, 'de'));
@@ -474,18 +474,38 @@ function invScan(code) {
   let hit = rows.filter(r => r.a.barcode === code || r.a.id === up);
   if (!hit.length && /^\d{3,}$/.test(code)) hit = rows.filter(r => (r.a.barcode || '').endsWith(code));
   if (hit.length !== 1) invMsg = hit.length ? 'Mehrere Treffer, bitte genauer eingeben.' : 'Kein Artikel mit Bestand gefunden: ' + code;
-  else inv.counts[hit[0].a.id] = (inv.counts[hit[0].a.id] || 0) + 1;
+  else { inv.counts[hit[0].a.id] = (inv.counts[hit[0].a.id] || 0) + 1; invLast = `${hit[0].a.name}, jetzt ${inv.counts[hit[0].a.id]} (Soll ${hit[0].soll})`; }
   invSave(); render(); $('#invscan')?.focus();
 }
 const setCount = (id, v) => { inv.counts[id] = Math.max(0, Math.min(99999, v | 0)); invSave(); render(); };
 function invCountView() {
-  const rows = invRows(), counted = rows.filter(r => inv.counts[r.a.id] !== undefined), diffs = counted.filter(r => inv.counts[r.a.id] !== r.soll);
-  return `<section class="card"><h2>Inventur läuft</h2><p class="muted">Gestartet ${esc(de(inv.startedAt))}. Barcode scannen zählt 1 hoch; nur Artikel mit Bestand werden gezählt. Lager-Artikel werden nur verglichen, nichts wird im Lagersystem gebucht.</p>
-    <input id="invscan" placeholder="Barcode scannen oder letzte Ziffern" autocomplete="off">${invMsg ? `<p class="err">${esc(invMsg)}</p>` : ''}
-    ${rows.map(r => { const c = inv.counts[r.a.id], d = c === undefined ? null : c - r.soll;
-      return `<div class="line labrow"><span>${esc(r.a.name)}<small>${esc(r.a.barcode || r.a.id)} · Soll ${r.soll}${lagerId(r.a.id) ? ' (Lager)' : ''}</small></span><span class="stepper">${d === null ? '' : `<b class="${d ? 'bad-t' : 'ok'}">${d > 0 ? '+' : ''}${d}</b>`}${btn('−', () => setCount(r.a.id, (c || 0) - 1), 'sec')}${btn(c === undefined ? '–' : String(c), () => { const v = prompt('Gezählt: ' + r.a.name, c ?? ''); if (v !== null && v !== '') setCount(r.a.id, parseInt(v, 10) || 0); }, 'num sec')}${btn('+', () => setCount(r.a.id, (c || 0) + 1), 'sec')}</span></div>`; }).join('') || '<p>Keine Artikel mit Bestand.</p>'}
-    <p><b>${counted.length}</b> von ${rows.length} gezählt, <b>${diffs.length}</b> mit Abweichung.</p>
-    ${btn('Bericht erstellen', invCreateDialog, 'big')}${btn('Zählung verwerfen', () => { if (confirm('Zählung wirklich verwerfen?')) { inv = null; invSave(); render(); } }, 'bad')}</section>`;
+  const rows = invRows(), st = r => { const c = inv.counts[r.a.id]; return c === undefined ? 'open' : c === r.soll ? 'ok' : 'diff'; };
+  const n = { open: 0, ok: 0, diff: 0 }; rows.forEach(r => n[st(r)]++);
+  const counted = n.ok + n.diff, pct = rows.length ? Math.round(counted * 100 / rows.length) : 0;
+  const worth = rows.reduce((t, r) => { const c = inv.counts[r.a.id]; return c === undefined ? t : t + (c - r.soll) * r.a.price; }, 0), nLager = rows.filter(r => lagerId(r.a.id)).length;
+  const F_ = { Alle: null, Abweichungen: 'diff', Offen: 'open', 'In Ordnung': 'ok' }, cnt = { Alle: rows.length, Abweichungen: n.diff, Offen: n.open, 'In Ordnung': n.ok };
+  const shown = F_[invFilter] ? rows.filter(r => st(r) === F_[invFilter]) : rows;
+  const item = r => { const c = inv.counts[r.a.id], d = c === undefined ? null : c - r.soll, k = st(r);
+    return `<div class="invrow ${k}"><span class="invname"><b>${esc(r.a.name)}</b><small>${esc(r.a.barcode || r.a.id)}${lagerId(r.a.id) ? ' · Lager (nur Vergleich)' : ''}</small></span>
+      <span class="invsoll"><small>Soll</small><b>${r.soll}</b></span>
+      <span class="stepper">${btn('−', () => setCount(r.a.id, (c || 0) - 1), 'sec')}${btn(c === undefined ? '–' : String(c), () => { const v = prompt('Gezählt: ' + r.a.name, c ?? ''); if (v !== null && v !== '') setCount(r.a.id, parseInt(v, 10) || 0); }, 'num sec')}${btn('+', () => setCount(r.a.id, (c || 0) + 1), 'sec')}</span>
+      <span class="badge ${k}">${k === 'open' ? 'offen' : k === 'ok' ? 'stimmt' : (d > 0 ? '+' : '') + d}</span></div>`; };
+  return `<div class="inv">
+    <section class="card invhead"><h2>Inventur läuft</h2>
+      <ol class="steps"><li class="on">1 Zählen</li><li>2 Bericht freigeben</li><li>3 Bestand anpassen</li></ol>
+      <p class="muted">Gestartet ${esc(de(inv.startedAt))} von ${esc(inv.by || me.no)} ${esc(inv.byName || '')}. Angemeldet: ${esc(me.no)} ${esc(me.name || '')}. Die Mitarbeiternummer wird bei der Freigabe automatisch übernommen.</p>
+      <div class="invstats"><div><small>Gezählt</small><b>${counted} / ${rows.length}</b><div class="bar"><i style="width:${pct}%"></i></div></div>
+        <div class="${n.diff ? 'warn' : ''}"><small>Abweichungen</small><b>${n.diff}</b></div><div><small>Noch offen</small><b>${n.open}</b></div>
+        <div class="${worth ? 'warn' : ''}"><small>Wert der Differenz</small><b>${eur(worth)}</b></div></div>
+      <ul class="hints"><li>Barcode scannen zählt 1 hoch. Die letzten 3–4 Ziffern gehen auch.</li>
+        <li>${L.online ? `Lager verbunden: ${nLager} Lager-Artikel werden nur verglichen, im Lagersystem wird nichts gebucht.` : 'Lager nicht verbunden: Lager-Artikel fehlen in dieser Zählung (Reiter „Artikel“ → Lager verbinden).'}</li>
+        <li>Es erscheinen nur Artikel mit Bestand. Artikel ohne Bestandsführung sind ausgeblendet.</li>
+        <li>Nach dem Bericht ändert sich noch nichts. Der Bestand wird erst im zweiten Schritt angepasst.</li></ul>
+      <input id="invscan" placeholder="Barcode scannen oder letzte Ziffern eingeben" autocomplete="off">
+      ${invMsg ? `<p class="err">${esc(invMsg)}</p>` : invLast ? `<p class="ok">Zuletzt gezählt: ${esc(invLast)}</p>` : ''}</section>
+    <section class="card"><div class="tabs">${Object.keys(F_).map(t => btn(`${t} (${cnt[t]})`, () => { invFilter = t; render(); }, t === invFilter ? '' : 'sec')).join('')}</div>
+      ${shown.map(item).join('') || '<p class="muted">Nichts in dieser Ansicht.</p>'}
+      <p>${btn('Bericht erstellen', invCreateDialog, 'big')}${btn('Zählung verwerfen', () => { if (confirm('Zählung wirklich verwerfen?')) { inv = null; invSave(); render(); } }, 'bad')}</p></section></div>`;
 }
 function invCreateDialog() {
   const rows = invRows(), counted = rows.filter(r => inv.counts[r.a.id] !== undefined);
@@ -535,7 +555,7 @@ function invView() {
   if (invOpen) return invReportView(invOpen);
   if (invList === null) loadInv();
   const past = (invList || []).map(r => `<div class="line"><span>${esc(r.no)}<small>${esc(r.day)} · ${esc(r.by)} · ${esc(r.status)}</small></span><span></span>${btn('Öffnen', () => { invOpen = r; render(); }, 'sec')}</div>`).join('');
-  return (inv ? invCountView() : `<section class="card"><h2>Inventur</h2><p>Ablauf: zählen, Bericht mit Mitarbeiternummer, Unterschrift und PIN freigeben, danach in einem zweiten Schritt (wieder mit Unterschrift und PIN) den Bestand anpassen.</p>${btn('Inventur starten', () => { inv = { startedAt: now(), counts: {} }; invSave(); render(); }, 'big')}</section>`)
+  return (inv ? invCountView() : `<section class="card"><h2>Inventur</h2><p>Ablauf: zählen, Bericht mit Mitarbeiternummer, Unterschrift und PIN freigeben, danach in einem zweiten Schritt (wieder mit Unterschrift und PIN) den Bestand anpassen.</p>${btn('Inventur starten', () => { inv = { startedAt: now(), counts: {}, by: me.no, byName: me.name || '' }; invLast = ''; invFilter = 'Alle'; invSave(); render(); }, 'big')}</section>`)
     + `<section class="card"><h2>Frühere Berichte</h2>${invErr ? `<p class="err">${esc(invErr)}</p>` : ''}${past || '<p class="muted">Noch keine.</p>'}</section>`;
 }
 
