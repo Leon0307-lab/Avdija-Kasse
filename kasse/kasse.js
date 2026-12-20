@@ -1,6 +1,7 @@
 import { $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form, confirmPin, confirmFields } from '../js/core.js';
 import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDigits } from './logic.js';
 import * as L from './lager.js';
+import * as E from './etiketten.js';
 
 const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, fineApproval = null, pad = '', search = '', cat = 'Alle', actions = [], range = null, report = null;
 const admin = () => me.role === 'admin';
@@ -65,7 +66,7 @@ function addFine(v) {
   view = 'Kasse'; changed();
 }
 function scan(code) {
-  const a = arts().find(x => x.barcode === code);
+  const a = arts().find(x => x.barcode === code || x.id === code.toUpperCase());
   const i = !a && L.items.find(x => barcodeOf(x) === code);
   if (i) { search = ''; return admin() ? priceLager(i) : alert(i.name + ' hat noch keinen Preis.'); }
   if (a) { search = ''; return add(a); }
@@ -341,6 +342,70 @@ async function cashCount() {
   });
 }
 
+
+// ---------- Etiketten (A4-Bogen) ----------
+const labStore = (() => { try { return JSON.parse(localStorage.getItem('avdija-etiketten') || '{}'); } catch { return {}; } })();
+const lab = { qty: {}, start: 0, page: 0, q: '', geo: labStore.geo && !E.geoError(labStore.geo) ? labStore.geo : { ...E.PRESETS.rand0 }, frame: !!labStore.frame, logo: null, ratio: 1.5, logoErr: false };
+const labSave = () => { try { localStorage.setItem('avdija-etiketten', JSON.stringify({ geo: lab.geo, frame: lab.frame })); } catch { /* ohne Speicher weiter */ } };
+async function loadLogo() {
+  if (lab.logo || lab.logoLoading) return; lab.logoLoading = true;
+  try {
+    const r = await fetch('../img/logo.jpg'); if (!r.ok) throw Error(r.status);
+    const b = new Uint8Array(await r.arrayBuffer()), z = E.jpegSize(b); lab.logo = b; lab.ratio = z.w / z.h;
+  } catch { lab.logoErr = true; }
+  lab.logoLoading = false; if (view === 'Etiketten') render();
+}
+function labPlan() {
+  const per = lab.geo.cols * lab.geo.rows; lab.start = Math.max(0, Math.min(per - 1, lab.start));
+  const items = arts().filter(a => lab.qty[a.id] > 0).map(a => ({ a: { name: a.name, price: a.price, code: a.barcode || a.id }, qty: lab.qty[a.id] }));
+  return { items, pl: E.plan(items, lab.start, lab.geo), per };
+}
+function labPdf() {
+  const { pl } = labPlan(), bytes = E.buildPdf(pl.pages, lab.geo, { jpeg: lab.logo, frame: lab.frame });
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  if (!window.open(url, '_blank')) location.href = url;
+}
+function labGeoDialog() {
+  const g = lab.geo, n = v => String(v).replace('.', ',');
+  form('Maße des Etikettenbogens (mm)', [
+    { n: 'cols', l: 'Spalten', v: g.cols }, { n: 'rows', l: 'Zeilen', v: g.rows },
+    { n: 'w', l: 'Etikett Breite', v: n(g.w) }, { n: 'h', l: 'Etikett Höhe', v: n(g.h) },
+    { n: 'left', l: 'Abstand links vom Blattrand', v: n(g.left) }, { n: 'top', l: 'Abstand oben vom Blattrand', v: n(g.top) },
+    { n: 'gx', l: 'Lücke zwischen Spalten', v: n(g.gx) }, { n: 'gy', l: 'Lücke zwischen Zeilen', v: n(g.gy) }
+  ], async v => {
+    const f = k => parseFloat(String(v[k]).trim().replace(',', '.')), ng = { cols: f('cols'), rows: f('rows'), w: f('w'), h: f('h'), left: f('left'), top: f('top'), gx: f('gx'), gy: f('gy') };
+    const e = E.geoError(ng); if (e) throw Error(e);
+    lab.geo = ng; lab.page = 0; labSave(); render();
+  });
+}
+function labView() {
+  if (!lab.logo && !lab.logoErr) loadLogo();
+  const g = lab.geo, q = lab.q.toLowerCase(), err = E.geoError(g), { items, pl, per } = labPlan();
+  const all = arts().sort((a, b) => a.name.localeCompare(b.name, 'de')), shown = all.filter(a => !q || (a.name + ' ' + (a.barcode || '') + ' ' + a.id).toLowerCase().includes(q));
+  const pg = Math.min(lab.page, Math.max(0, pl.pages.length - 1)), same = p => p.w === g.w && p.h === g.h && p.left === g.left && p.top === g.top && p.gx === g.gx && p.gy === g.gy;
+  const setQ = (id, v) => { lab.qty[id] = Math.max(0, Math.min(999, v | 0)); lab.page = 0; render(); };
+  const rows = shown.map(a => `<div class="line labrow"><span>${esc(a.name)}<small>${esc(a.barcode || a.id + ' (ohne Barcode)')} · ${eur(a.price)}</small></span>
+    <span class="stepper">${btn('−', () => setQ(a.id, (lab.qty[a.id] || 0) - 1), 'sec')}${btn(String(lab.qty[a.id] || 0), () => { const v = prompt('Anzahl Etiketten für ' + a.name, lab.qty[a.id] || 0); if (v !== null) setQ(a.id, parseInt(v, 10) || 0); }, lab.qty[a.id] ? 'num' : 'num sec')}${btn('+', () => setQ(a.id, (lab.qty[a.id] || 0) + 1), 'sec')}</span></div>`).join('');
+  const pages = pl.pages.length;
+  return `<div class="lab"><section class="card"><h2>Artikel und Anzahl</h2>
+    <input id="labq" placeholder="Artikel suchen" value="${esc(lab.q)}">
+    <p>${btn('Alle × 1', () => { all.forEach(a => lab.qty[a.id] = 1); render(); }, 'sec')}${btn('Auswahl leeren', () => { lab.qty = {}; render(); }, 'sec')}</p>
+    ${rows || '<p>Keine Artikel. Unter „Artikel“ anlegen.</p>'}</section>
+    <section class="card"><h2>Bogen</h2>
+    <p>${Object.entries(E.PRESETS).map(([k, p]) => btn(esc(p.name), () => { lab.geo = { ...p }; lab.page = 0; labSave(); render(); }, same(p) ? '' : 'sec')).join('')}${btn('Maße …', labGeoDialog, 'sec')}</p>
+    <p class="muted">${g.cols * g.rows} Etiketten je Blatt, ${String(g.w).replace('.', ',')} × ${String(g.h).replace('.', ',')} mm, Rand links ${String(g.left).replace('.', ',')} mm, oben ${String(g.top).replace('.', ',')} mm. Bitte am echten Bogen nachmessen.</p>
+    ${err ? `<p class="err">${esc(err)}</p>` : ''}
+    <p class="startrow">Erstes bedrucktes Etikett: ${btn('−', () => { lab.start--; lab.page = 0; render(); }, 'sec')} <b>${lab.start + 1}</b> ${btn('+', () => { lab.start++; lab.page = 0; render(); }, 'sec')} ${btn(lab.start ? 'Ab Anfang' : 'Ab Anfang ✓', () => { lab.start = 0; lab.page = 0; render(); }, 'sec')}</p>
+    <p class="muted">${lab.start ? `Etikett 1–${lab.start} bleiben leer (schon benutzt). ` : ''}Tippe in der Vorschau auf das Feld, ab dem gedruckt werden soll.</p>
+    ${err ? '' : E.sheetSvg(pl.pages[pg], g, { logoUrl: '../img/logo.png', ratio: lab.ratio, skip: pg === 0 ? lab.start : 0, frame: lab.frame })}
+    ${pages > 1 ? `<p class="pager">${btn('‹', () => { lab.page = Math.max(0, pg - 1); render(); }, 'sec')} Seite ${pg + 1} von ${pages} ${btn('›', () => { lab.page = Math.min(pages - 1, pg + 1); render(); }, 'sec')}</p>` : ''}
+    <p><b>${pl.count}</b> Etikett${pl.count === 1 ? '' : 'en'} auf <b>${pages}</b> Blatt${pages === 1 ? '' : 'ern'}${items.length ? ` (${items.length} Artikel)` : ''}</p>
+    <p>${btn(lab.frame ? 'Rahmen: an (Probedruck)' : 'Rahmen: aus', () => { lab.frame = !lab.frame; labSave(); render(); }, 'sec')}</p>
+    ${lab.logoErr ? '<p class="err">Logo konnte nicht geladen werden.</p>' : ''}
+    ${pl.count && !err && lab.logo ? btn('PDF öffnen und drucken', labPdf, 'big') : `<button class="big" disabled>${pl.count ? 'Bitte warten …' : 'Erst Anzahl wählen'}</button>`}
+    <p class="muted">Beim Drucken „Tatsächliche Größe“ / 100 % wählen, nicht „An Seite anpassen“. Erst auf normales Papier testen.</p></section></div>`;
+}
+
 // ---------- Ansichten ----------
 const views = {
   Kasse() {
@@ -359,6 +424,7 @@ const views = {
   Strafen: () => table(['Verstoß', 'Person', 'Grund', 'Betrag', ''], openFines().map(v => [esc(v.id) + '<br>' + de(v.createdAt), esc(personName(v.personId)), esc(v.code + ' – ' + v.title) + (objected(v.id) ? '<br><b class="err">Einspruch läuft</b>' : ''), eur(Math.round(v.amount * 100)), btn('Kassieren', () => addFine(v))])),
   Artikel: () => (admin() ? btn('+ Neuer Artikel', () => editArticle()) : '') + table(['Name', 'Kategorie', 'Preis', 'Barcode', 'Bestand', ''], arts().filter(a => !lagerId(a.id)).map(a => [esc(a.name), esc(a.category), eur(a.price), esc(a.barcode), a.stock === null ? '–' : a.stock <= a.min ? `<b class="err">${a.stock}</b>` : a.stock,
     admin() ? btn('Bearbeiten', () => editArticle(a), 'sec') + btn('Löschen', async () => { if (confirm(a.name + ' löschen?')) await update('pos_articles', a.id, { active: false }); }, 'bad') : ''])) + lagerView(),
+  Etiketten: labView,
   Gutscheine: () => btn('Gutschein verkaufen', sellVoucher) + table(['Code', 'Wert', 'Restguthaben', 'Ausgestellt', ''], (S.pos_vouchers || []).map(g => [g.id, eur(g.value), eur(g.rest), de(g.createdAt), btn('Drucken', () => window.open('../beleg/?gutschein=' + g.id + '&wert=' + g.value), 'sec')])),
   Berichte() {
     const d = today(), monday = new Date(); monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
@@ -377,9 +443,12 @@ const views = {
 };
 function render() {
   actions = [];
-  const typing = document.activeElement?.id === 'scan', body = views[view](), n = openFines().length;
+  const typing = document.activeElement?.id === 'scan', typingLab = document.activeElement?.id === 'labq', body = views[view](), n = openFines().length;
   $('#app').innerHTML = `<header class="noprint">${Object.keys(views).map(v => btn(v + (v === 'Strafen' && n ? ` <em>${n}</em>` : ''), () => { view = v; render(); }, v === view ? 'on' : '')).join('')}<span>${esc(me.name)}</span>${btn('Abmelden', async () => { cart = []; push(); await logout(); }, 'sec')}</header><main>${body}</main>`;
   document.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { try { await actions[b.dataset.a](); } catch (e) { alert('Fehler: ' + e.message); } });
+  const lq = $('#labq');
+  if (lq) { lq.oninput = () => { lab.q = lq.value; render(); }; if (typingLab) { lq.focus(); lq.setSelectionRange(lq.value.length, lq.value.length); } }
+  document.querySelectorAll('.sheet [data-cell]').forEach(el => el.onclick = () => { lab.start = +el.dataset.cell; lab.page = 0; render(); });
   const s = $('#scan');
   if (s) {
     s.oninput = () => search = s.value;

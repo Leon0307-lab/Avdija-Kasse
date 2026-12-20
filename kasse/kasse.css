@@ -19,3 +19,11 @@ dialog.pay{width:min(760px,96vw)}
 .hits{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.hits .tile{min-height:70px}.hits .big{grid-column:1/-1;margin:0}
 .ok{color:#1a7f45;font-weight:700}.muted{opacity:.7}
 .hits p{grid-column:1/-1;margin:0}
+
+.lab{display:grid;grid-template-columns:minmax(280px,1fr) minmax(320px,1.3fr);gap:16px;align-items:start}
+.labrow{grid-template-columns:1fr auto}.stepper{display:flex;gap:4px;align-items:center}.stepper button{min-width:48px;margin:0}.stepper .num{min-width:60px;font-size:18px;font-weight:700}
+.sheet{width:100%;max-width:520px;border:1px solid var(--line);border-radius:6px;background:#fff;display:block;margin:8px 0}.sheet [data-cell]{cursor:pointer}
+.startrow b{font-size:22px;margin:0 8px}.pager{display:flex;gap:10px;align-items:center}
+button:disabled{opacity:.5}
+@media(max-width:900px){.lab{grid-template-columns:1fr}}
+@media print{.lab{display:block}}

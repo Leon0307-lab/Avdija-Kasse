@@ -43,6 +43,16 @@ Der Rabatt gilt auch für Strafen. Beim Bezahlen verlangt die Kasse dafür eine 
 Bei 100 % bekommt die Strafe den Status **Erledigt**, sonst **Bezahlt**. In Visitor Control stehen dann gezahlter Betrag,
 Ermäßigung, Ursache und ein Link auf den Kassenbeleg. Storno setzt die Strafe wieder auf **Offen**.
 
+## Etiketten (A4-Bogen mit 24 Stück)
+
+Ansicht **Etiketten**: Anzahl je Artikel wählen (− / + oder auf die Zahl tippen), im Bogen auf das Feld tippen, ab dem gedruckt werden soll (zum Beispiel Feld 3, dann bleiben 1 und 2 leer), dann **PDF öffnen und drucken**. Reicht ein Bogen nicht, entstehen weitere Seiten, die wieder bei Feld 1 beginnen.
+
+- Auf dem Etikett: Logo, Avdija IT & Digitalservice, Artikelname (bis 2 Zeilen), Preis, Barcode (Code 128) mit Klartext. Artikel ohne Barcode bekommen die Artikelnummer (ART-…) als Barcode; die Kasse findet sie beim Scannen wieder.
+- Voreingestellt: 3 × 8, 70 × 36 mm, oben 4,5 mm Rand. Zweites Format: 63,5 × 33,9 mm mit Rand. Unter „Maße …“ lässt sich alles in mm einstellen (wird im Browser gespeichert). **Das Raster bitte am echten Bogen nachmessen.**
+- „Rahmen: an“ druckt Linien um jedes Etikett, nur für den Probedruck auf normalem Papier.
+- Drucken mit „Tatsächliche Größe“ / 100 %, nie „An Seite anpassen“, sonst verschiebt sich das Raster.
+- Das PDF wird im Browser gebaut (`kasse/etiketten.js`), ohne externe Bibliothek.
+
 ## Strafen
 Verstoß in Visitor Control mit Maßnahme **Zahlungsaufforderung** und Betrag im Katalog anlegen.
 Er erscheint in der Kasse unter **Strafen**. Nach dem Bezahlen steht er in Visitor Control auf „Bezahlt“.
