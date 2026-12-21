@@ -9,6 +9,7 @@ const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, fi
 const admin = () => me.role === 'admin';
 const btn = (label, fn, cls = '') => `<button class="${cls}" data-a="${actions.push(fn) - 1}">${label}</button>`;
 const table = (head, rows) => `<div class="card scroll"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}">Keine Einträge.</td></tr>`}</table></div>`;
+const diag = () => S._err?.length ? `<p class="err"><b>Kein Zugriff auf:</b> ${esc(S._err.join(', '))}. Die Firestore-Regeln im Projekt visitor-control-26b9d prüfen und neu veröffentlichen.</p>` : '';
 const by = (col, id) => (S[col] || []).find(x => x.id === id);
 const personName = id => { const p = by('persons', id); return p ? p.first + ' ' + p.last : id; };
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
@@ -614,7 +615,7 @@ const views = {
       ${discount ? `<p class="muted">Zwischensumme ${eur(gross)}</p><p class="ok">Rabatt ${discount} %: −${eur(gross - total(l))}</p>` : ''}${needsFineApproval() ? (approvalOk() ? `<p class="ok">Strafen-Ermäßigung freigegeben: ${esc(fineApproval.cause)}</p>` : '<p class="err">Ermäßigung auf Strafen braucht Freigabe (Admin, PIN, Ursache, Unterschrift). Sie wird beim Bezahlen abgefragt.</p>') : ''}
       <p class="total">${eur(total(l))}</p>${l.length ? btn('Bezahlen', pay, 'big') + btn('Warenkorb leeren', () => { cart = []; discount = 0; discountBy = null; fineApproval = null; changed(); }, 'bad') : ''}</aside></div>`;
   },
-  Strafen: () => table(['Verstoß', 'Person', 'Grund', 'Betrag', ''], openFines().map(v => [esc(v.id) + '<br>' + de(v.createdAt), esc(personName(v.personId)), esc(v.code + ' – ' + v.title) + (objected(v.id) ? '<br><b class="err">Einspruch läuft</b>' : ''), eur(Math.round(v.amount * 100)), btn('Kassieren', () => addFine(v))])),
+  Strafen: () => `<p class="muted">Geladen: ${(S.payments || []).length} Zahlungen (${(S.payments || []).filter(p => p.status === 'Offen').length} offen), ${(S.violations || []).length} Verstöße, ${(S.persons || []).length} Personen.</p>` + diag() + table(['Verstoß', 'Person', 'Grund', 'Betrag', ''], openFines().map(v => [esc(v.id) + '<br>' + de(v.createdAt), esc(personName(v.personId)), esc(v.code + ' – ' + v.title) + (objected(v.id) ? '<br><b class="err">Einspruch läuft</b>' : ''), eur(Math.round(v.amount * 100)), btn('Kassieren', () => addFine(v))])),
   Artikel: () => (admin() ? btn('+ Neuer Artikel', () => editArticle()) : '') + table(['Name', 'Kategorie', 'Preis', 'Barcode', 'Bestand', ''], arts().filter(a => !lagerId(a.id)).map(a => [esc(a.name), esc(a.category), eur(a.price), esc(a.barcode), a.stock === null ? '–' : a.stock <= a.min ? `<b class="err">${a.stock}</b>` : a.stock,
     admin() ? btn('Bearbeiten', () => editArticle(a), 'sec') + btn('Löschen', async () => { if (confirm(a.name + ' löschen?')) await update('pos_articles', a.id, { active: false }); }, 'bad') : ''])) + lagerView(),
   Etiketten: labView,
@@ -654,7 +655,9 @@ function render() {
 }
 
 login('Kasse – Anmeldung (Ausweisnummer scannen oder tippen)', async () => {
-  await watch(['pos_articles', 'pos_vouchers', 'payments', 'violations', 'persons', 'objections'], S, () => { if (S.objections) render(); });
+  // Jede Sammlung einzeln laden: fehlt eine Berechtigung, zeigt die Kasse genau welche, statt still leer zu bleiben.
+  S._err = [];
+  await Promise.all(['pos_articles', 'pos_vouchers', 'payments', 'violations', 'persons', 'objections'].map(c => watch([c], S, () => render()).catch(e => { S._err.push(`${c} (${e.code || e.message})`); S[c] = S[c] || []; })));
   push(); render(); reloadLager();
   setInterval(() => { if (!document.querySelector('dialog')) reloadLager(); }, 60000);
 });
