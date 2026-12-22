@@ -1,5 +1,5 @@
 import { sigPad, $, esc, de, today, now, login, logout, me, db, F, watch, nextNo, create, update, audit, form, confirmPin, confirmFields } from '../js/core.js';
-import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDigits } from './logic.js';
+import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDigits, bonCodeOf, codeOfNo, noOfCode } from './logic.js';
 import * as L from './lager.js';
 import * as E from './etiketten.js';
 import { logoBg } from '../js/logobg.js';
@@ -18,10 +18,10 @@ const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => 'ABCDEF
 const belegUrl = id => new URL('../beleg/?id=' + id, location.href).href;
 const lines = () => priced(cart, discount);
 // Bon-Barcode: 9 Ziffern, beginnt mit 2, aus dem Jahreszähler abgeleitet (eindeutig, aber nicht fortlaufend ablesbar). Gutschein: beginnt mit 7, zufällig.
-const bonCode = n => '2' + String((((+today().slice(2, 4)) * 1e6 + n) * 48271 + 3923489) % 1e8).padStart(8, '0');
+const bonCode = n => bonCodeOf(today().slice(2, 4), n);
 const newVoucher = () => '7' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => b % 10).join('');
 let presetVoucher = '';
-const receiptData = s => ({ no: s.no || s.id, code: s.code, createdAt: s.createdAt, discount: s.discount, total: s.total, payments: s.payments || [], change: s.change || 0, cancelled: !!s.cancelled,
+const receiptData = s => ({ no: s.no || s.id, code: s.code || codeOfNo(s.no || s.id), createdAt: s.createdAt, discount: s.discount, total: s.total, payments: s.payments || [], change: s.change || 0, cancelled: !!s.cancelled,
   lines: (s.lines || []).map(l => ({ name: l.name, qty: l.qty, price: l.price, sum: l.sum, vat: l.vat, art: l.type === 'voucherSale' ? '' : l.id })) });
 async function belegAsPdf(s) {
   try { const r = receiptData(s); showPdf(belegPdf(r, await logoJpeg().catch(() => null)), 'Beleg ' + r.no + '.pdf'); } catch (e) { alert('PDF konnte nicht erstellt werden: ' + e.message); }
@@ -102,8 +102,12 @@ function voucherByCode(c) {
 async function stornoByCode(c) {
   if (!admin()) throw Error('Beleg erkannt, aber Storno darf nur ein Admin.');
   const q = await F.getDocs(F.query(F.collection(db, 'pos_sales'), F.where('code', '==', c)));
-  if (q.empty) throw Error('Kein Verkauf mit dem Code ' + c + ' gefunden.');
-  const sale = { id: q.docs[0].id, ...q.docs[0].data() };
+  let sale = q.empty ? null : { id: q.docs[0].id, ...q.docs[0].data() };
+  if (!sale) { // ältere Belege ohne gespeicherten Code: Belegnummer aus dem Code zurückrechnen
+    const d = await F.getDoc(F.doc(db, 'pos_sales', noOfCode(c)));
+    if (d.exists() && codeOfNo(d.id) === c) sale = { id: d.id, ...d.data() };
+  }
+  if (!sale) throw Error('Kein Verkauf mit dem Code ' + c + ' gefunden.');
   if (sale.cancelled) throw Error(`Verkauf ${sale.id} wurde schon storniert (${de(sale.cancelledAt)}).`);
   await cancel(sale); if (report) await loadReport(range.from, range.to);
 }

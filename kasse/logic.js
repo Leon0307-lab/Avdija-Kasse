@@ -42,3 +42,13 @@ export function cashState(sum, voucherRest, method, cardInput, given) {
 }
 // Artikel, deren Barcode auf die eingegebenen Ziffern endet (ab 2 Ziffern).
 export const lastDigits = (list, digits) => digits.length < 2 ? [] : list.filter(a => String(a.barcode || '').endsWith(digits));
+
+// Bon-Code (9 Ziffern, beginnt mit 2) aus Jahr und Zähler. Daraus lässt sich der Code auch für ältere Belege ohne gespeicherten Code berechnen und umgekehrt.
+export const bonCodeOf = (yy, n) => '2' + String((((+yy) * 1e6 + n) * 48271 + 3923489) % 1e8).padStart(8, '0');
+export const codeOfNo = no => { const m = /^BON-(\d{4})-(\d+)$/.exec(no || ''); return m ? bonCodeOf(m[1].slice(2), +m[2]) : ''; };
+export const noOfCode = c => {
+  const M = 100000000n; let inv = 1n, b = 48271n, e = 39999999n;
+  for (; e > 0n; e >>= 1n, b = b * b % M) if (e & 1n) inv = inv * b % M;
+  const x = Number(((BigInt(c.slice(1)) - 3923489n % M + M) % M) * inv % M);
+  return `BON-20${String(Math.floor(x / 1e6)).padStart(2, '0')}-${String(x % 1e6).padStart(6, '0')}`;
+};
