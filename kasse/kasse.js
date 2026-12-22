@@ -3,6 +3,8 @@ import { cents, eur, priced, total, split, vatSummary, DENOMS, cashState, lastDi
 import * as L from './lager.js';
 import * as E from './etiketten.js';
 import { logoBg } from '../js/logobg.js';
+import { belegPdf, gutscheinPdf } from '../js/belegpdf.js';
+import { showPdf, logoJpeg } from '../js/pdfout.js';
 
 const FINE_TEXT = 'Ich bestätige die Angaben und versuche, den Fehler in Zukunft zu vermeiden. Ich akzeptiere, dass bei Wiederholungen die Strafe höher ausfallen kann als im Katalog.';
 const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, fineApproval = null, pad = '', search = '', cat = 'Alle', actions = [], range = null, report = null;
@@ -15,6 +17,18 @@ const personName = id => { const p = by('persons', id); return p ? p.first + ' '
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
 const belegUrl = id => new URL('../beleg/?id=' + id, location.href).href;
 const lines = () => priced(cart, discount);
+// Bon-Barcode: 9 Ziffern, beginnt mit 2, aus dem Jahreszähler abgeleitet (eindeutig, aber nicht fortlaufend ablesbar). Gutschein: beginnt mit 7, zufällig.
+const bonCode = n => '2' + String((((+today().slice(2, 4)) * 1e6 + n) * 48271 + 3923489) % 1e8).padStart(8, '0');
+const newVoucher = () => '7' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => b % 10).join('');
+let presetVoucher = '';
+const receiptData = s => ({ no: s.no || s.id, code: s.code, createdAt: s.createdAt, discount: s.discount, total: s.total, payments: s.payments || [], change: s.change || 0, cancelled: !!s.cancelled,
+  lines: (s.lines || []).map(l => ({ name: l.name, qty: l.qty, price: l.price, sum: l.sum, vat: l.vat, art: l.type === 'voucherSale' ? '' : l.id })) });
+async function belegAsPdf(s) {
+  try { const r = receiptData(s); showPdf(belegPdf(r, await logoJpeg().catch(() => null)), 'Beleg ' + r.no + '.pdf'); } catch (e) { alert('PDF konnte nicht erstellt werden: ' + e.message); }
+}
+async function gutscheinAsPdf(g) {
+  try { showPdf(gutscheinPdf(g, await logoJpeg().catch(() => null)), 'Gutschein ' + g.code + '.pdf'); } catch (e) { alert('PDF konnte nicht erstellt werden: ' + e.message); }
+}
 // Ermäßigung auf Strafen: nur Admin, mit Ursache, Begründung, Unterschrift und PIN. Gilt 10 Minuten und nur für genau diesen Warenkorb.
 const fineKey = () => discount + '|' + cart.filter(l => l.type === 'fine').map(l => l.id).sort().join(',');
 const needsFineApproval = () => discount > 0 && cart.some(l => l.type === 'fine');
@@ -75,7 +89,23 @@ function scan(code) {
   if (a) { search = ''; return add(a); }
   const v = openFines().find(x => [x.id, x.paymentNo].includes(code.toUpperCase()));
   if (v) { search = ''; return addFine(v); }
+  if (/^2\d{8}$/.test(code)) { search = ''; pad = ''; return stornoByCode(code).catch(e => alert(e.message)); }
+  if (/^7\d{8}$/.test(code)) { search = ''; pad = ''; return voucherByCode(code); }
   search = code; render();
+}
+function voucherByCode(c) {
+  const g = by('pos_vouchers', c); if (!g) return alert('Gutschein ' + c + ' nicht gefunden.');
+  if (!cart.length) return alert(`Gutschein ${c}: Guthaben ${eur(g.rest)}. Zum Einlösen zuerst Artikel in den Warenkorb legen, dann den Code nochmal scannen.`);
+  presetVoucher = c; document.activeElement?.blur(); // Der Scanner sendet Enter: erst danach das Fenster öffnen, sonst drückt der Enter-Rest auf „Abbrechen“.
+  setTimeout(() => pay().catch(e => alert(e.message)), 400);
+}
+async function stornoByCode(c) {
+  if (!admin()) throw Error('Beleg erkannt, aber Storno darf nur ein Admin.');
+  const q = await F.getDocs(F.query(F.collection(db, 'pos_sales'), F.where('code', '==', c)));
+  if (q.empty) throw Error('Kein Verkauf mit dem Code ' + c + ' gefunden.');
+  const sale = { id: q.docs[0].id, ...q.docs[0].data() };
+  if (sale.cancelled) throw Error(`Verkauf ${sale.id} wurde schon storniert (${de(sale.cancelledAt)}).`);
+  await cancel(sale); if (report) await loadReport(range.from, range.to);
 }
 
 // ---------- Bezahlen ----------
@@ -139,7 +169,7 @@ function payDialog(sum, signature) {
       <div id="pcard" hidden><label>Betrag per Karte in € (erst am Terminal bestätigen lassen)</label><input id="pc" inputmode="decimal" autocomplete="off"></div>
       <div id="pdyn"></div><p class="err"></p><button class="big" id="pok">Verkauf abschließen</button><button class="sec" id="px">Abbrechen</button>`;
     document.body.append(d); d.showModal();
-    const q = s => d.querySelector(s);
+    const q = s => d.querySelector(s); if (presetVoucher) { q('#pv').value = presetVoucher; presetVoucher = ''; }
     const voucher = () => { const code = q('#pv').value.trim().toUpperCase(); return { code, doc: code ? by('pos_vouchers', code) : null }; };
     const calc = () => { const v = voucher(); return { v, ...cashState(sum, v.doc ? v.doc.rest : 0, method, cents(q('#pc').value || '0'), given) }; };
     const refresh = () => {
@@ -224,10 +254,10 @@ function discountDialog() {
 
 // Ziffernblock: letzte Ziffern des Barcodes eingeben, Treffer antippen.
 function padHtml(hits) {
-  const key = n => btn(n, () => { pad = (pad + n).slice(0, 6); render(); }, 'sec');
-  const tail = a => esc(a.barcode.slice(0, -pad.length)) + '<b>' + esc(pad) + '</b>';
+  const key = n => btn(n, () => { pad = (pad + n).slice(0, 9); render(); }, 'sec');
+  const code9 = /^[27]\d{8}$/.test(pad) ? pad : '', tail = a => esc(a.barcode.slice(0, -pad.length)) + '<b>' + esc(pad) + '</b>';
   return `<div class="card npbox"><div><div class="npval">${pad ? '… ' + esc(pad) : 'Letzte Ziffern'}</div><div class="np">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(key).join('')}${btn('C', () => { pad = ''; render(); }, 'bad')}${key(0)}${btn('⌫', () => { pad = pad.slice(0, -1); render(); }, 'bad')}</div></div>
-    <div class="hits">${pad.length < 2 ? '<p class="muted">Mindestens 2 Ziffern eingeben, zum Beispiel die letzten 3 oder 4.</p>' : hits.length ? hits.map(a => btn(`${esc(a.name)}<small>${tail(a)} · ${eur(a.price)}</small>`, () => { pad = ''; add(a); }, hits.length === 1 ? 'tile big' : 'tile')).join('') : '<p>Kein Artikel mit diesen Endziffern.</p>'}</div></div>`;
+    <div class="hits">${code9 ? btn(code9[0] === '2' ? `Beleg ${code9}<small>Storno prüfen (Admin)</small>` : `Gutschein ${code9}<small>einlösen</small>`, () => { pad = ''; scan(code9); }, 'tile big') : ''}${code9 && !hits.length ? '' : pad.length < 2 ? '<p class="muted">Mindestens 2 Ziffern eingeben, zum Beispiel die letzten 3 oder 4.</p>' : hits.length ? hits.map(a => btn(`${esc(a.name)}<small>${tail(a)} · ${eur(a.price)}</small>`, () => { pad = ''; add(a); }, hits.length === 1 ? 'tile big' : 'tile')).join('') : '<p>Kein Artikel mit diesen Endziffern.</p>'}</div></div>`;
 }
 async function checkout(code, card, given, signature) {
   const l = lines(), sum = total(l), saleRef = 'BON-' + today().slice(0, 4), receiptId = crypto.randomUUID();
@@ -249,17 +279,18 @@ async function checkout(code, card, given, signature) {
     for (const ref of fines) { const s = await t.get(ref); if (!s.exists() || s.data().status !== 'Offen') throw Error('Strafe ist nicht mehr offen: ' + ref.id); }
     let voucher = null;
     if (code) { const s = await t.get(F.doc(db, 'pos_vouchers', code)); if (!s.exists()) throw Error('Gutschein nicht gefunden.'); voucher = { code, rest: s.data().rest }; }
+    for (const g of sold) if ((await t.get(F.doc(db, 'pos_vouchers', g.code))).exists()) throw Error('Gutscheincode doppelt vergeben, bitte den Gutschein neu in den Warenkorb legen.');
     const { payments, change } = split(sum, { voucher, card, given });
-    const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0');
-    const base = { day: today(), createdAt: now(), discount, total: sum, change };
+    const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0'), code9 = bonCode(n);
+    const base = { day: today(), createdAt: now(), discount, total: sum, change, code: code9 };
     t.set(F.doc(db, 'counters', saleRef), { n });
     t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, statement: l.some(x => x.type === 'fine') ? FINE_TEXT : null, signatureCheck: sigCheck, lager, discountBy: discount > 20 ? discountBy : null, fineApproval: needsFineApproval() ? fineApproval : null });
-    t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat }) => ({ name, qty, price, sum, vat })), payments: payments.map(({ method, amount }) => ({ method, amount })), cancelled: false });
+    t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat, type, id }) => ({ name, qty, price, sum, vat, art: type === 'voucherSale' ? null : id })), payments: payments.map(({ method, amount }) => ({ method, amount })), cancelled: false });
     stock.forEach(([ref, s]) => t.update(ref, { stock: s }));
     l.filter(x => x.type === 'fine').forEach(x => t.update(F.doc(db, 'payments', x.id), { status: x.sum === 0 ? 'Erledigt' : 'Bezahlt', changedBy: me.no, changedAt: now(), paidAt: now(), paidAmount: x.sum, discountPercent: discount, discountReason: discount && fineApproval ? fineApproval.cause + ': ' + fineApproval.text : null, discountBy: discount && fineApproval ? fineApproval.by : null, saleNo: no, receiptUrl: belegUrl(receiptId) }));
     if (voucher) t.update(F.doc(db, 'pos_vouchers', code), { rest: voucher.rest - payments[0].amount });
     sold.forEach(g => t.set(F.doc(db, 'pos_vouchers', g.code), { value: g.value, rest: g.value, createdAt: now(), createdBy: me.no, sale: no }));
-    return { no, payments, change, sum, lines: l, discount };
+    return { no, payments, change, sum, lines: l, discount, code: code9, createdAt: base.createdAt };
   });
   push({ state: 'done', lines: res.lines.map(({ name, qty, price, sum }) => ({ name, qty, price, sum })), total: sum, discount: res.discount, payments: res.payments.map(({ method, amount }) => ({ method, amount })), change: res.change, receipt: belegUrl(receiptId) });
   audit('Verkauf', res.no, eur(sum));
@@ -273,10 +304,11 @@ async function checkout(code, card, given, signature) {
 function done(r) {
   const d = document.createElement('dialog');
   d.innerHTML = `<h2>Bezahlt: ${eur(r.sum)}</h2><p class="change">Rückgeld: <b>${eur(r.change)}</b></p><p>${r.no}<br>${esc(r.lagerInfo)}</p>
-    <a class="btn" target="_blank" href="${belegUrl(r.receiptId)}">Beleg öffnen / drucken</a>
-    ${r.sold.map(g => `<button data-g="${g.code}">Gutschein ${g.code} drucken</button>`).join('')}<button class="sec" data-x>Nächster Kunde</button>`;
+    <p class="muted">Beleg-Code zum Storno: <b>${esc(r.code)}</b></p><button data-pdf>Beleg als PDF</button><a class="btn sec" target="_blank" href="${belegUrl(r.receiptId)}">Beleg-Seite</a>
+    ${r.sold.map(g => `<button data-g="${g.code}">Gutschein ${g.code} als PDF</button>`).join('')}<button class="sec" data-x>Nächster Kunde</button>`;
   document.body.append(d); d.showModal();
-  d.querySelectorAll('[data-g]').forEach(b => b.onclick = () => window.open('../beleg/?gutschein=' + b.dataset.g + '&wert=' + r.sold.find(g => g.code === b.dataset.g).value));
+  d.querySelector('[data-pdf]').onclick = () => belegAsPdf({ ...r, total: r.sum });
+  d.querySelectorAll('[data-g]').forEach(b => b.onclick = () => gutscheinAsPdf({ code: b.dataset.g, value: r.sold.find(g => g.code === b.dataset.g).value, createdAt: r.createdAt }));
   d.querySelector('[data-x]').onclick = () => d.close(); d.onclose = () => { d.remove(); push(); };
 }
 
@@ -294,14 +326,11 @@ async function bookLager(sale) {
 // ---------- Storno ----------
 async function cancel(sale) {
   if (sale.lager && sale.lager.status !== 'gebucht') throw Error('Erst das Lager nachbuchen, dann stornieren.');
-  if (!confirm('Verkauf ' + sale.id + ' wirklich stornieren? Geld bitte zurückgeben.')) return;
-  let lager = null;
-  if (sale.lager) {
-    await L.load(); if (!L.online) throw Error('Lager ist nicht verbunden (Reiter „Artikel“).');
-    const backSignature = await askSignature({ title: 'Rückgabe bitte unterschreiben', lines: sale.lines.map(({ name, qty, price, sum }) => ({ name, qty, price, sum })), total: sale.total, discount: sale.discount });
-    if (!backSignature) return;
-    lager = { ...sale.lager, status: 'rueck-offen', backRequestId: crypto.randomUUID(), backSignature };
-  }
+  if (!confirm(`Verkauf ${sale.id} über ${eur(sale.total)} (${sale.lines.length} Position${sale.lines.length === 1 ? '' : 'en'}: ${sale.lines.map(l => l.qty + '× ' + l.name).join(', ')}) wirklich stornieren? Geld bitte zurückgeben.`)) return;
+  if (sale.lager) { await L.load(); if (!L.online) throw Error('Lager ist nicht verbunden (Reiter „Artikel“).'); }
+  const backSignature = await askSignature({ title: 'Storno bitte bestätigen', statement: 'Ich bestätige die Stornierung dieses Einkaufs und gebe die Ware zurück.', lines: sale.lines.map(({ name, qty, price, sum }) => ({ name, qty, price, sum })), total: sale.total, discount: sale.discount });
+  if (!backSignature) return;
+  const lager = sale.lager ? { ...sale.lager, status: 'rueck-offen', backRequestId: crypto.randomUUID(), backSignature } : null;
   await F.runTransaction(db, async t => {
     const saleDoc = F.doc(db, 'pos_sales', sale.id), s = (await t.get(saleDoc)).data();
     if (s.cancelled) throw Error('Bereits storniert.');
@@ -358,7 +387,7 @@ function lagerView() {
 }
 const sellVoucher = () => form('Gutschein verkaufen', [{ n: 'value', l: 'Wert in €', req: 1 }], async v => {
   const c = cents(v.value); if (!(c > 0)) throw Error('Wert ungültig.');
-  cart.push({ type: 'voucherSale', id: 'GS-' + rnd(10), name: 'Gutschein', qty: 1, price: c, vat: 0 }); view = 'Kasse'; changed();
+  cart.push({ type: 'voucherSale', id: newVoucher(), name: 'Gutschein', qty: 1, price: c, vat: 0 }); view = 'Kasse'; changed();
 }, 'In den Warenkorb');
 
 // ---------- Berichte ----------
@@ -406,8 +435,7 @@ function labPlan() {
 }
 function labPdf() {
   const { pl } = labPlan(), bytes = E.buildPdf(pl.pages, lab.geo, { jpeg: lab.logo, frame: lab.frame });
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-  if (!window.open(url, '_blank')) location.href = url;
+  showPdf(bytes, 'Etiketten.pdf');
 }
 const polybags = () => L.online ? L.items.filter(i => /poly\s*-?bag/i.test(i.name)) : [];
 // Vor dem Drucken: Polybags für die Verpackung aus dem Lager entnehmen (wie die normale Entnahme im Lagersystem).
@@ -620,7 +648,7 @@ const views = {
     admin() ? btn('Bearbeiten', () => editArticle(a), 'sec') + btn('Löschen', async () => { if (confirm(a.name + ' löschen?')) await update('pos_articles', a.id, { active: false }); }, 'bad') : ''])) + lagerView(),
   Etiketten: labView,
   Inventur: invView,
-  Gutscheine: () => btn('Gutschein verkaufen', sellVoucher) + table(['Code', 'Wert', 'Restguthaben', 'Ausgestellt', ''], (S.pos_vouchers || []).map(g => [g.id, eur(g.value), eur(g.rest), de(g.createdAt), btn('Drucken', () => window.open('../beleg/?gutschein=' + g.id + '&wert=' + g.value), 'sec')])),
+  Gutscheine: () => btn('Gutschein verkaufen', sellVoucher) + table(['Code', 'Wert', 'Restguthaben', 'Ausgestellt', ''], (S.pos_vouchers || []).map(g => [g.id, eur(g.value), eur(g.rest), de(g.createdAt), btn('PDF', () => gutscheinAsPdf({ code: g.id, value: g.value, createdAt: g.createdAt }), 'sec')])),
   Berichte() {
     const d = today(), monday = new Date(); monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
     const head = `<div class="noprint">${[['Heute', d], ['Woche', monday.toLocaleDateString('sv-SE')], ['Monat', d.slice(0, 7) + '-01'], ['Jahr', d.slice(0, 4) + '-01-01']].map(([n, from]) => btn(n, () => loadReport(from, d))).join('')}
@@ -633,7 +661,7 @@ const views = {
       <h3>Umsatzsteuer</h3>${table(['Satz', 'Netto', 'Steuer', 'Brutto'], vatSummary(all).map(v => [v.vat + ' %', eur(v.net), eur(v.tax), eur(v.gross)]))}
       <h3>Mitarbeiter</h3>${table(['Name', 'Umsatz'], money(sums(ok, s => s.staffName, s => s.total)))}
       <h3>Artikel nach Menge</h3>${table(['Artikel', 'Menge'], Object.entries(sums(all.filter(l => l.type === 'article'), l => l.name, l => l.qty)).sort((a, b) => b[1] - a[1]).map(([k, v]) => [esc(k), v]))}
-      <h3>Verkäufe</h3>${table(['Bon', 'Zeit', 'Betrag', 'Lager', ''], report.map(s => [s.id + (s.cancelled ? ' <b class="err">storniert</b>' : ''), de(s.createdAt), eur(s.total), !s.lager ? '–' : ['offen', 'rueck-offen'].includes(s.lager.status) && !(s.cancelled && s.lager.status === 'offen') ? btn('Nachbuchen', async () => { await bookLager(s); await loadReport(range.from, range.to); }, 'bad noprint') : esc(s.lager.backNumber || s.lager.number || '–'), `<a class="btn sec noprint" target="_blank" href="${belegUrl(s.receiptId)}">Beleg</a>` + (admin() && !s.cancelled ? btn('Storno', async () => { await cancel(s); await loadReport(range.from, range.to); }, 'bad noprint') : '')]))}`;
+      <h3>Verkäufe</h3>${table(['Bon', 'Zeit', 'Betrag', 'Lager', ''], report.map(s => [s.id + (s.cancelled ? ' <b class="err">storniert</b>' : ''), de(s.createdAt), eur(s.total), !s.lager ? '–' : ['offen', 'rueck-offen'].includes(s.lager.status) && !(s.cancelled && s.lager.status === 'offen') ? btn('Nachbuchen', async () => { await bookLager(s); await loadReport(range.from, range.to); }, 'bad noprint') : esc(s.lager.backNumber || s.lager.number || '–'), btn('PDF', () => belegAsPdf(s), 'sec noprint') + `<a class="btn sec noprint" target="_blank" href="${belegUrl(s.receiptId)}">Beleg</a>` + (admin() && !s.cancelled ? btn('Storno', async () => { await cancel(s); await loadReport(range.from, range.to); }, 'bad noprint') : '')]))}`;
   }
 };
 function render() {

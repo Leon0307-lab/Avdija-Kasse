@@ -43,6 +43,14 @@ Der Rabatt gilt auch für Strafen. Beim Bezahlen verlangt die Kasse dafür eine 
 Bei 100 % bekommt die Strafe den Status **Erledigt**, sonst **Bezahlt**. In Visitor Control stehen dann gezahlter Betrag,
 Ermäßigung, Ursache und ein Link auf den Kassenbeleg. Storno setzt die Strafe wieder auf **Offen**.
 
+## Beleg, Gutschein und Storno per Barcode
+- Jeder Verkauf bekommt einen Bon-Code mit 9 Ziffern, der mit **2** beginnt (zum Beispiel 2 4997 1760). Gutscheine bekommen einen Code mit **7** am Anfang.
+- Nach dem Bezahlen: **Beleg als PDF** (A4, DIN-5008-Falz- und Lochmarken, Logo, Tabelle, Total, Rückgeld, enthaltene Umsatzsteuer, Barcode, ohne USt-ID und ohne Privatadresse). Ebenso **Gutschein als PDF**. Die PDFs gibt es auch unter Berichte und Gutscheine und auf der öffentlichen Belegseite (QR auf der Anzeige).
+- Das PDF öffnet sich in einem Fenster mit den Links „Öffnen und drucken“ und „Speichern“ (iPad-sicher, kein Popup-Blocker).
+- **Storno:** Bon scannen oder die 9 Ziffern auf dem Ziffernblock eingeben, Kachel antippen (nur Admin). Danach bestätigt der Kunde auf der Anzeige per Unterschrift. Bei Lagerartikeln folgt die Rückbuchung ins Lager. Die Unterschrift beim Storno wird nur für Lagerartikel gespeichert (Regeln erlauben bei pos_sales kein weiteres Feld).
+- **Gutschein einlösen:** Code scannen, wenn Artikel im Warenkorb liegen. Das Zahlfenster öffnet mit dem Gutschein.
+- Unterschrift auf der Anzeige: Das Feld gleitet über die ganze Anzeige und danach wieder zurück.
+
 ## Etiketten (A4-Bogen mit 24 Stück)
 
 Ansicht **Etiketten**: Anzahl je Artikel wählen (− / + oder auf die Zahl tippen), im Bogen auf das Feld tippen, ab dem gedruckt werden soll (zum Beispiel Feld 3, dann bleiben 1 und 2 leer), dann **PDF öffnen und drucken**. Reicht ein Bogen nicht, entstehen weitere Seiten, die wieder bei Feld 1 beginnen.

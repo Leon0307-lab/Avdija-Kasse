@@ -19,32 +19,50 @@ const bon = (d, title) => {
     <footer>${d.discount ? `<div><span>Zwischensumme</span><span>${eur(gross)}</span></div><div class="save"><span>Rabatt ${d.discount} %</span><span>−${eur(saving)}</span></div>` : ''}<div class="sum"><span>Summe</span><span>${eur(d.total)}</span></div></footer></section>`;
 };
 const brand = '<div class="brand"><img src="../img/logo.png" alt="Avdija IT & Digitalservice"></div>';
+// Unterschrift: ein Vollbild-Feld gleitet von unten über die ganze Anzeige. Nach der Bestätigung kurzer Haken, dann gleitet es wieder hinunter,
+// und darunter ist wieder die Ansicht zu sehen, die vorher da war.
+let ov = null;
+function closeSign(now = false) {
+  const o = ov; if (!o) return; ov = null;
+  if (now) return o.remove();
+  o.classList.remove('in'); o.classList.add('out'); setTimeout(() => o.remove(), 700);
+}
 function sign(d) {
-  if (d.signatureFor === d.signId) return el.innerHTML = '<div class="thankssign"><div class="check">✓</div><h1>Danke für die Unterschrift</h1></div>';
+  if (ov && d.signatureFor === d.signId) {
+    if (ov.dataset.id !== d.signId || ov.classList.contains('fin')) return;
+    ov.classList.add('fin'); ov.querySelector('.signbody').innerHTML = '<div class="thankssign"><div class="check">✓</div><h1>Danke!</h1></div>';
+    const o = ov; setTimeout(() => { if (ov === o) { closeSign(); signing = ''; } }, 1300); return;
+  }
   if (signing === d.signId) return; // Zeichnung nicht durch Aktualisierungen löschen
-  signing = d.signId;
-  el.innerHTML = `<div class="stage"><div class="logobg"></div><main class="shell">${bon(d, d.title || 'Bitte unterschreiben')}<aside class="side">${brand}<div class="signbox glow">
-    <p class="shimmer">Bitte hier unterschreiben</p>${d.statement ? `<p class="stmt">${esc(d.statement)}</p>` : ''}<label>Unterschrift ${esc(d.who || 'Kunde 1')}</label>
-    <div class="padwrap"><canvas class="sig"></canvas><svg class="penhint" viewBox="0 0 300 80" preserveAspectRatio="xMidYMid meet"><path d="M10 55 C 40 5, 60 5, 70 40 S 100 75, 120 35 S 150 10, 170 45 S 210 70, 235 30 L 290 28"/></svg></div><p class="err"></p>
-    <div class="row"><button class="sec" id="clear">Leeren</button><button id="ok">Bestätigen</button></div></div></aside></main></div>`;
-  logoBg(el.querySelector('.logobg'), '../img/logo.png');
-  const cv = $('canvas'), pad = sigPad(cv), ref = F.doc(db, 'pos_display', 'main'); let t = null;
+  if (d.signatureFor === d.signId) return; // alte, schon bestätigte Unterschrift
+  signing = d.signId; closeSign(true);
+  if (!el.querySelector('.shell,.idle')) el.innerHTML = `<main class="shell">${bon(d, d.title || 'Bitte unterschreiben')}<aside class="side">${brand}</aside></main>`;
+  const count = d.lines?.reduce((x, l) => x + l.qty, 0) || 0;
+  ov = document.createElement('div'); ov.className = 'signov'; ov.dataset.id = d.signId;
+  ov.innerHTML = `<div class="logobg"></div><div class="signbody"><div class="sighead"><div class="brand"><img src="../img/logo.png" alt="Avdija IT & Digitalservice"></div>
+    <div class="sigsum"><span>${count ? n(count) : ''}</span><b>${d.total != null ? eur(d.total) : ''}</b></div></div>
+    <h1 class="shimmer">${esc(d.title || 'Bitte hier unterschreiben')}</h1>${d.statement ? `<p class="stmt">${esc(d.statement)}</p>` : ''}
+    <div class="padwrap"><canvas class="sig"></canvas><svg class="penhint" viewBox="0 0 300 100" preserveAspectRatio="xMidYMid meet"><path d="M20 70 C 50 5, 70 5, 80 50 S 115 95, 135 45 S 170 15, 190 55 S 235 85, 262 38 L 290 34"/></svg><span class="who">Unterschrift ${esc(d.who || 'Kunde 1')}</span></div>
+    <p class="err"></p><div class="row"><button class="sec" id="clear">Leeren</button><button id="ok">Bestätigen</button></div></div>`;
+  document.body.append(ov); ov.classList.add('in');
+  logoBg(ov.querySelector('.logobg'), '../img/logo.png');
+  const cv = ov.querySelector('canvas'), pad = sigPad(cv), ref = F.doc(db, 'pos_display', 'main'), q = x => ov.querySelector(x); let t = null;
   const live = () => { clearTimeout(t); t = null; const g = pad.data(); F.updateDoc(ref, { signature: g }).catch(() => {}); };
-  cv.addEventListener('pointerdown', () => el.querySelector('.penhint')?.classList.add('gone'));
+  cv.addEventListener('pointerdown', () => q('.penhint')?.classList.add('gone'));
   cv.addEventListener('pointermove', () => { if (!t) t = setTimeout(live, 450); });
   cv.addEventListener('pointerup', live);
-  $('#clear').onclick = () => { pad.clear(); live(); };
-  $('#ok').onclick = async () => {
-    const signature = pad.data(); if (!signature) return $('.err').textContent = 'Bitte zuerst unterschreiben.';
+  q('#clear').onclick = () => { pad.clear(); q('.penhint')?.classList.remove('gone'); live(); };
+  q('#ok').onclick = async () => {
+    const signature = pad.data(); if (!signature) return q('.err').textContent = 'Bitte zuerst unterschreiben.';
     clearTimeout(t);
     try { await F.updateDoc(ref, { signature, signatureFor: d.signId }); }
-    catch (e) { $('.err').textContent = 'Senden fehlgeschlagen: ' + e.message; }
+    catch (e) { q('.err').textContent = 'Senden fehlgeschlagen: ' + e.message; }
   };
 }
 const payBlock = p => `<div class="pay"><h2>Zahlung: ${esc(p.method)}</h2>${p.voucher ? `<div class="r"><span>Gutschein</span><span>−${eur(p.voucher)}</span></div>` : ''}${p.card ? `<div class="r"><span>Karte</span><span>${eur(p.card)}</span></div>` : ''}${p.cashDue ? `<div class="r"><span>Bar zu zahlen</span><span>${eur(p.cashDue)}</span></div>` : ''}${p.received ? `<div class="r"><span>Erhalten</span><span>${eur(p.received)}</span></div>` : ''}${p.cashDue && p.received ? (p.missing ? `<div class="miss"><span>Es fehlen noch</span><span>${eur(p.missing)}</span></div>` : `<div class="chg"><span>Rückgeld</span><span>${eur(p.change)}</span></div>`) : ''}</div>`;
 async function show(d) {
   if (d?.state === 'sign') return sign(d);
-  signing = '';
+  signing = ''; closeSign();
   if (!d || d.state === 'idle') { prevCount = 0; return el.innerHTML = `<main class="idle"><div><img src="../img/logo.png" alt="Avdija IT & Digitalservice"><h1>Herzlich willkommen</h1><div class="bar"></div><p>Avdija IT &amp; Digitalservice</p></div></main>`; }
   const done = d.state === 'done', qr = d.receipt ? await QR.toDataURL(d.receipt, { width: 360, margin: 1 }) : '';
   el.innerHTML = `<main class="shell">${bon(d, done ? 'Ihr Beleg' : 'Ihr Einkauf')}<aside class="side">${brand}
