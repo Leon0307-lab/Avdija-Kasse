@@ -43,6 +43,9 @@ Der Rabatt gilt auch für Strafen. Beim Bezahlen verlangt die Kasse dafür eine 
 Bei 100 % bekommt die Strafe den Status **Erledigt**, sonst **Bezahlt**. In Visitor Control stehen dann gezahlter Betrag,
 Ermäßigung, Ursache und ein Link auf den Kassenbeleg. Storno setzt die Strafe wieder auf **Offen**.
 
+## Login mit Kamera
+Neben dem PIN-Block gibt es eine Kamera: „Kamera starten“ antippen und den Barcode (Code 128, Code 39 oder QR) mit der Mitarbeiternummer EMP-XX-… in den Rahmen halten. Die Nummer wird eingetragen, danach die PIN tippen. Safari fragt einmal nach dem Kamerazugriff. Der Scanner lädt html5-qrcode von jsdelivr (wie Visitor-Control).
+
 ## Beleg, Gutschein und Storno per Barcode
 - Jeder Verkauf bekommt einen Bon-Code mit 9 Ziffern, der mit **2** beginnt (zum Beispiel 2 4997 1760). Gutscheine bekommen einen Code mit **7** am Anfang.
 - Nach dem Bezahlen: **Beleg als PDF** (A4, DIN-5008-Falz- und Lochmarken, Logo, Tabelle, Total, Rückgeld, enthaltene Umsatzsteuer, Barcode, ohne USt-ID und ohne Privatadresse). Ebenso **Gutschein als PDF**. Die PDFs gibt es auch unter Berichte und Gutscheine und auf der öffentlichen Belegseite (QR auf der Anzeige).

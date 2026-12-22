@@ -2,6 +2,7 @@ import { firebaseConfig } from './config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import * as A from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import * as F from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { logoBg } from './logobg.js';
 
 const app = initializeApp(firebaseConfig);
 export const auth = A.getAuth(app), db = F.initializeFirestore(app, { ignoreUndefinedProperties: true });
@@ -47,15 +48,40 @@ export function cardStatus(card, person, susp) {
   return ['green', 'GÜLTIG'];
 }
 
-export function login(title, onReady) {
+export function login(title, onReady, opts = {}) {
   A.setPersistence(auth, A.browserSessionPersistence);
-  const el = $('#app'); let pin = '';
+  const el = $('#app'); let pin = '', cam = null;
+  const stopCam = async () => { const c = cam; cam = null; try { await c?.stop(); c?.clear(); } catch {} document.querySelector('.camview')?.classList.remove('live'); };
+  const startCam = async () => {
+    const msg = $('#camMsg'); msg.className = 'muted'; msg.textContent = 'Kamera wird gestartet …';
+    try {
+      const { Html5Qrcode, Html5QrcodeSupportedFormats: Fm } = await import('https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/+esm');
+      cam = new Html5Qrcode('lgreader', { formatsToSupport: [Fm.CODE_128, Fm.CODE_39, Fm.QR_CODE], useBarCodeDetectorIfSupported: true, verbose: false });
+      const cfg = { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * .86), height: Math.floor(Math.min(h * .6, 190)) }) };
+      const onCode = async text => {
+        const m = /EMP-[A-Z]{2}-[A-Z0-9]{3,8}/i.exec(text || '');
+        if (!m) { msg.className = 'err'; msg.textContent = 'Das ist keine Mitarbeiternummer (EMP-DE-…).'; return; }
+        $('#no').value = m[0].toUpperCase(); navigator.vibrate?.(60); await stopCam();
+        document.querySelector('.camview')?.classList.add('hit'); msg.className = 'ok'; msg.textContent = 'Erkannt: ' + m[0].toUpperCase() + ' – jetzt PIN eingeben.';
+      };
+      try { await cam.start({ facingMode: 'environment' }, cfg, onCode, () => {}); } catch { await cam.start({ facingMode: 'user' }, cfg, onCode, () => {}); }
+      document.querySelector('.camview').classList.remove('hit'); document.querySelector('.camview').classList.add('live'); msg.textContent = 'Barcode des Ausweises in den Rahmen halten.';
+    } catch (e) { cam = null; msg.className = 'err'; msg.textContent = 'Kamera nicht verfügbar: ' + (e.message || e) + ' (Safari: Kamerazugriff für diese Seite erlauben).'; }
+  };
   const show = (msg = '') => {
-    pin = '';
-    el.innerHTML = `<div class="login"><h1>Avdija Kasse</h1><p>${title}</p><input id="no" placeholder="Mitarbeiternummer EMP-DE-XXXX" autocapitalize="characters"><div class="dots" id="dots"></div>
-    <div class="pad">${[1,2,3,4,5,6,7,8,9].map(n => `<button data-k="${n}">${n}</button>`).join('')}<button class="sec" data-k="C">Löschen</button><button data-k="0">0</button><button class="sec" data-k="B">⌫</button></div>
-    <button class="big" id="go">Anmelden</button><p id="msg" class="err">${esc(msg)}</p></div>`;
+    pin = ''; stopCam();
+    el.innerHTML = `<div class="lgwrap"><div class="logobg"></div><div class="lgcard${opts.camera ? ' two' : ''}">
+      <section class="lgleft"><img class="lglogo" src="../img/logo.png" alt="Avdija IT & Digitalservice"><h1>Avdija Kasse</h1><p class="muted">${title}</p>
+        <label for="no">Mitarbeiternummer</label><input id="no" placeholder="EMP-DE-XXXX" autocapitalize="characters" autocomplete="off">
+        <label>PIN</label><div class="dots" id="dots"></div>
+        <div class="pad">${[1,2,3,4,5,6,7,8,9].map(n => `<button data-k="${n}">${n}</button>`).join('')}<button class="sec" data-k="C">Löschen</button><button data-k="0">0</button><button class="sec" data-k="B">⌫</button></div>
+        <button class="big" id="go">Anmelden</button><p id="msg" class="err">${esc(msg)}</p></section>
+      ${opts.camera ? `<section class="lgcam"><h2>Ausweis scannen</h2><div class="camview"><div id="lgreader"></div><div class="camidle"><svg viewBox="0 0 24 24" width="54" height="54" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Kamera aus</span></div><i class="scanline"></i></div>
+        <button class="big" id="cam">Kamera starten</button><p class="muted" id="camMsg">Mitarbeiter-Barcode scannen statt tippen.</p></section>` : ''}
+    </div></div>`;
+    logoBg(el.querySelector('.logobg'), '../img/logo.png');
     el.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { const k = b.dataset.k; pin = k === 'C' ? '' : k === 'B' ? pin.slice(0, -1) : (pin + k).slice(0, 6); $('#dots').textContent = '•'.repeat(pin.length); });
+    if (opts.camera) $('#cam').onclick = () => cam ? stopCam().then(() => { $('#cam').textContent = 'Kamera starten'; }) : startCam().then(() => { if (cam) $('#cam').textContent = 'Kamera stoppen'; });
     $('#go').onclick = async () => {
       if (pin.length !== 6) return $('#msg').textContent = 'PIN muss 6 Ziffern haben.';
       try { await A.signInWithEmailAndPassword(auth, mail($('#no').value), pin); }
@@ -64,6 +90,7 @@ export function login(title, onReady) {
   };
   A.onAuthStateChanged(auth, async u => {
     if (!u) return me ? location.reload() : show();
+    await stopCam();
     try {
       const e = await fresh('employees', u.uid);
       if (!e || !e.active) { await A.signOut(auth); return show('Konto nicht freigeschaltet.'); }

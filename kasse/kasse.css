@@ -56,3 +56,51 @@ dialog.signwait::backdrop{background:#000b}
 [hidden]{display:none!important}
 
 .swbtns button.ok{color:#fff}
+
+/* ===== Kassen-Optik ===== */
+:root{--bg:#e9edf3;--tile:#fff;--accent:#2f6fbd;--green:#1a7f45}
+body{background:var(--bg)}
+header{position:sticky;top:0;z-index:20;gap:10px;padding:8px 14px;background:linear-gradient(180deg,#16315a,#10233f);box-shadow:0 2px 10px #0004}
+.hlogo{height:38px;width:auto;background:#fff;border-radius:8px;padding:3px 8px}
+.htabs{display:flex;gap:6px;flex-wrap:wrap}.htabs button{background:#ffffff14;border-radius:10px;padding:8px 18px;font-weight:600;font-size:16px;margin:0}.htabs button.on{background:#fff;color:#10233f}
+header .clock{margin-left:auto;opacity:.85;font-variant-numeric:tabular-nums}header .who{margin-left:0;background:#ffffff1f;border-radius:99px;padding:6px 14px;font-weight:600}header>span{margin-left:0}header .clock+.who{margin-left:0}
+main{padding:14px 18px}
+.pos{grid-template-columns:1fr 400px;gap:18px;align-items:start}
+.pos>section>input#scan{font-size:20px;padding:14px 16px;border:2px solid #b8c4d6;border-radius:12px;box-shadow:0 1px 4px #0001}
+.pos>section>div:first-of-type button{border-radius:99px;padding:8px 18px;margin:6px 6px 0 0}
+.tiles{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.tiles .tile{background:var(--tile);color:#10233f;border:1px solid #d3dbe8;border-bottom:4px solid var(--accent);border-radius:14px;min-height:104px;padding:10px;font-size:18px;font-weight:700;text-align:left;box-shadow:0 2px 6px #0001;display:flex;flex-direction:column;justify-content:space-between;margin:0}
+.tiles .tile:active{transform:scale(.97);background:#eaf2ff}
+.tiles .tile small{opacity:1;font-size:16px;color:var(--accent);font-weight:800}
+.bon{position:sticky;top:76px;background:#fff;border:0;border-radius:6px 6px 0 0;box-shadow:0 6px 24px #0003;padding:18px 18px 22px;
+  --z:linear-gradient(135deg,transparent 8px,#fff 0) 0 0/16px 100%,linear-gradient(-135deg,transparent 8px,#fff 0) 0 0/16px 100%}
+.bon::after{content:"";position:absolute;left:0;right:0;bottom:-10px;height:10px;background:linear-gradient(135deg,#fff 50%,transparent 50%) 0 0/16px 10px,linear-gradient(-135deg,#fff 50%,transparent 50%) 0 0/16px 10px}
+.bon h2{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px dashed #c9d2e0;padding-bottom:8px;margin:0 0 6px}.bon h2 small{font-size:14px;font-weight:600}
+.bon .line{padding:10px 0;font-size:17px}.bon .line b{font-variant-numeric:tabular-nums}
+.bon .total{background:#10233f;color:#fff;border-radius:12px;padding:12px 16px;font-size:40px;margin:14px 0 10px;font-variant-numeric:tabular-nums}
+.bon .total::before{content:"Zu zahlen";float:left;font-size:15px;font-weight:600;opacity:.8;line-height:52px}
+.bon button.pay{background:var(--green);font-size:26px;font-weight:800;padding:22px;border-radius:14px;box-shadow:0 4px 0 #11582f}
+.bon button.pay:active{transform:translateY(3px);box-shadow:0 1px 0 #11582f}
+.bon .line button{min-width:44px;border-radius:10px}
+.card{border-radius:14px}
+@media(max-width:1000px){.pos{grid-template-columns:1fr}.bon{position:static}}
+
+/* ===== Login ===== */
+.lgwrap{position:fixed;inset:0;overflow:auto;background:radial-gradient(1200px 700px at 80% -10%,#24477c 0,#10233f 55%,#0b1830 100%);display:grid;place-items:center;padding:16px}
+.lgwrap .logobg{opacity:.5}.lgwrap .lb-grid img{opacity:.1}
+.lgcard{position:relative;z-index:1;background:#fff;border-radius:24px;box-shadow:0 20px 80px #0008;display:grid;width:min(430px,96vw);overflow:hidden}
+.lgcard.two{width:min(980px,96vw);grid-template-columns:1fr 1fr}
+.lgleft{padding:26px 28px;text-align:center}.lgleft h1{margin:.1em 0 0}.lgleft label{display:block;text-align:left;font-weight:700;font-size:13px;color:#667085;margin-top:8px}
+.lgleft #no{font-size:22px;text-align:center;letter-spacing:.06em;padding:12px}.lglogo{height:54px;width:auto}
+.lgleft .dots{background:#f1f4f9;border-radius:12px;min-height:56px;line-height:56px;font-size:34px}
+.lgleft .pad button{border-radius:14px;padding:16px;font-size:24px;font-weight:700}
+.lgcam{background:linear-gradient(180deg,#0f2342,#0b1830);color:#fff;padding:26px 28px;display:flex;flex-direction:column}.lgcam h2{color:#fff;margin:0 0 12px}.lgcam .muted{color:#cdd8ea}.lgcam .ok{color:#7ee2a8}.lgcam .err{color:#ffb4a8}
+.camview{position:relative;flex:1;min-height:280px;border-radius:18px;overflow:hidden;background:#000;border:2px solid #3b5f96}
+.camview #lgreader{position:absolute;inset:0}.camview #lgreader video{width:100%!important;height:100%!important;object-fit:cover}
+.camidle{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;color:#8fa6c9;background:repeating-linear-gradient(45deg,#0a1426,#0a1426 12px,#0d1a31 12px,#0d1a31 24px)}
+.camview.live .camidle{display:none}
+.camview .scanline{position:absolute;left:8%;right:8%;top:20%;height:3px;background:#4fffa0;box-shadow:0 0 14px #4fffa0;border-radius:3px;display:none;animation:scl 2s ease-in-out infinite;z-index:3}.camview.live .scanline{display:block}
+@keyframes scl{0%,100%{top:22%}50%{top:72%}}
+.camview.hit{border-color:#4fffa0;box-shadow:0 0 30px #4fffa088}
+.lgcam #cam{background:#2f6fbd;margin:12px 0 4px;padding:16px}
+@media(max-width:820px){.lgcard.two{grid-template-columns:1fr}.camview{min-height:220px}}

@@ -640,12 +640,12 @@ const views = {
     const l = lines(), gross = l.reduce((x, i) => x + i.price * i.qty, 0), numpad = padHtml(lastDigits(all, pad).slice(0, 8));
     return `<div class="pos"><section><input id="scan" placeholder="Barcode scannen oder suchen, dann Enter" value="${esc(search)}">
       <div>${cats.map(c => btn(esc(c), () => { cat = c; search = ''; render(); }, c === cat ? '' : 'sec')).join('')}</div>
-      ${numpad}<div class="tiles">${shown.map(a => btn(`${esc(a.name)}<small>${eur(a.price)}${lagerId(a.id) ? (L.online ? ' · Lager: ' + L.available(lagerId(a.id)) : ' · Lager nicht verbunden') : a.stock !== null && a.stock <= a.min ? ' · nur ' + a.stock : ''}</small>`, () => add(a), 'tile')).join('') || '<p>Keine Artikel. Unter „Artikel“ anlegen.</p>'}</div></section>
-      <aside class="card"><h2>Warenkorb</h2>${l.map((x, i) => `<div class="line"><span>${esc(x.name)}<small>${eur(x.price)}</small></span>
+      <div class="tiles">${shown.map(a => btn(`${esc(a.name)}<small>${eur(a.price)}${lagerId(a.id) ? (L.online ? ' · Lager: ' + L.available(lagerId(a.id)) : ' · Lager nicht verbunden') : a.stock !== null && a.stock <= a.min ? ' · nur ' + a.stock : ''}</small>`, () => add(a), 'tile')).join('') || '<p>Keine Artikel. Unter „Artikel“ anlegen.</p>'}</div>${numpad}</section>
+      <aside class="card bon"><h2>Bon <small>Kunde 1</small></h2>${l.map((x, i) => `<div class="line"><span>${esc(x.name)}<small>${eur(x.price)}</small></span>
         <span>${x.type === 'article' ? btn('−', () => { if (--cart[i].qty < 1) cart.splice(i, 1); changed(); }, 'sec') + ' ' + x.qty + ' ' + btn('+', () => { cart[i].qty++; changed(); }, 'sec') : btn('✕', () => { cart.splice(i, 1); changed(); }, 'sec')}</span><b>${eur(x.sum)}</b></div>`).join('') || '<p>Leer</p>'}
       <p>Rabatt: ${[0, 5, 10, 20].map(p => btn(p + ' %', () => { discount = p; discountBy = null; changed(); }, p === discount ? '' : 'sec')).join('')}${btn(discount > 20 ? discount + ' % ✓' : 'Anderer …', discountDialog, discount > 20 ? '' : 'sec')}</p>
       ${discount ? `<p class="muted">Zwischensumme ${eur(gross)}</p><p class="ok">Rabatt ${discount} %: −${eur(gross - total(l))}</p>` : ''}${needsFineApproval() ? (approvalOk() ? `<p class="ok">Strafen-Ermäßigung freigegeben: ${esc(fineApproval.cause)}</p>` : '<p class="err">Ermäßigung auf Strafen braucht Freigabe (Admin, PIN, Ursache, Unterschrift). Sie wird beim Bezahlen abgefragt.</p>') : ''}
-      <p class="total">${eur(total(l))}</p>${l.length ? btn('Bezahlen', pay, 'big') + btn('Warenkorb leeren', () => { cart = []; discount = 0; discountBy = null; fineApproval = null; changed(); }, 'bad') : ''}</aside></div>`;
+      <p class="total">${eur(total(l))}</p>${l.length ? btn('Bezahlen', pay, 'big pay') + btn('Warenkorb leeren', () => { cart = []; discount = 0; discountBy = null; fineApproval = null; changed(); }, 'bad') : ''}</aside></div>`;
   },
   Strafen: () => `<p class="muted">Geladen: ${(S.payments || []).length} Zahlungen (${(S.payments || []).filter(p => p.status === 'Offen').length} offen), ${(S.violations || []).length} Verstöße, ${(S.persons || []).length} Personen.</p>` + diag() + table(['Verstoß', 'Person', 'Grund', 'Betrag', ''], openFines().map(v => [esc(v.id) + '<br>' + de(v.createdAt), esc(personName(v.personId)), esc(v.code + ' – ' + v.title) + (objected(v.id) ? '<br><b class="err">Einspruch läuft</b>' : ''), eur(Math.round(v.amount * 100)), btn('Kassieren', () => addFine(v))])),
   Artikel: () => (admin() ? btn('+ Neuer Artikel', () => editArticle()) : '') + table(['Name', 'Kategorie', 'Preis', 'Barcode', 'Bestand', ''], arts().filter(a => !lagerId(a.id)).map(a => [esc(a.name), esc(a.category), eur(a.price), esc(a.barcode), a.stock === null ? '–' : a.stock <= a.min ? `<b class="err">${a.stock}</b>` : a.stock,
@@ -668,10 +668,12 @@ const views = {
       <h3>Verkäufe</h3>${table(['Bon', 'Zeit', 'Betrag', 'Lager', ''], report.map(s => [s.id + (s.cancelled ? ' <b class="err">storniert</b>' : ''), de(s.createdAt), eur(s.total), !s.lager ? '–' : ['offen', 'rueck-offen'].includes(s.lager.status) && !(s.cancelled && s.lager.status === 'offen') ? btn('Nachbuchen', async () => { await bookLager(s); await loadReport(range.from, range.to); }, 'bad noprint') : esc(s.lager.backNumber || s.lager.number || '–'), btn('PDF', () => belegAsPdf(s), 'sec noprint') + `<a class="btn sec noprint" target="_blank" href="${belegUrl(s.receiptId)}">Beleg</a>` + (admin() && !s.cancelled ? btn('Storno', async () => { await cancel(s); await loadReport(range.from, range.to); }, 'bad noprint') : '')]))}`;
   }
 };
+const clockText = () => new Date().toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+setInterval(() => { const c = document.getElementById('clock'); if (c) c.textContent = clockText(); }, 15000);
 function render() {
   actions = [];
   const typing = document.activeElement?.id === 'scan', typingLab = document.activeElement?.id === 'labq', typingInv = document.activeElement?.id === 'invscan', body = views[view](), n = openFines().length;
-  $('#app').innerHTML = `<header class="noprint">${Object.keys(views).map(v => btn(v + (v === 'Strafen' && n ? ` <em>${n}</em>` : ''), () => { view = v; render(); }, v === view ? 'on' : '')).join('')}<span>${esc(me.name)}</span>${btn('Abmelden', async () => { cart = []; push(); await logout(); }, 'sec')}</header><main>${body}</main>`;
+  $('#app').innerHTML = `<header class="noprint"><img class="hlogo" src="../img/logo.png" alt=""><div class="htabs">${Object.keys(views).map(v => btn(v + (v === 'Strafen' && n ? ` <em>${n}</em>` : ''), () => { view = v; render(); }, v === view ? 'on' : '')).join('')}</div><span class="clock" id="clock">${clockText()}</span><span class="who">${esc(me.name)}</span>${btn('Abmelden', async () => { cart = []; push(); await logout(); }, 'sec')}</header><main>${body}</main>`;
   document.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => { try { await actions[b.dataset.a](); } catch (e) { alert('Fehler: ' + e.message); } });
   const iv = $('#invscan');
   if (iv) { iv.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); invScan(iv.value.trim()); } }; if (typingInv) iv.focus(); }
@@ -686,10 +688,10 @@ function render() {
   }
 }
 
-login('Kasse – Anmeldung (Ausweisnummer scannen oder tippen)', async () => {
+login('Anmeldung mit Mitarbeiternummer und PIN', async () => {
   // Jede Sammlung einzeln laden: fehlt eine Berechtigung, zeigt die Kasse genau welche, statt still leer zu bleiben.
   S._err = [];
   await Promise.all(['pos_articles', 'pos_vouchers', 'payments', 'violations', 'persons', 'objections'].map(c => watch([c], S, () => render()).catch(e => { S._err.push(`${c} (${e.code || e.message})`); S[c] = S[c] || []; })));
   push(); render(); reloadLager();
   setInterval(() => { if (!document.querySelector('dialog')) reloadLager(); }, 60000);
-});
+}, { camera: true });
