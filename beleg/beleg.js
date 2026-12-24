@@ -27,7 +27,7 @@ async function run() {
   const s = await F.getDoc(F.doc(db, 'pos_receipts', q.get('id') || '-'));
   if (!s.exists()) return page('<p>Beleg nicht gefunden.</p>', async () => { throw Error('Kein Beleg geladen.'); });
   const r = s.data();
-  page(`<h2>Kassenbeleg${r.cancelled ? ' <b class="err">STORNIERT</b>' : ''}</h2><p class="muted">${esc(r.no)} · ${de(r.createdAt)}</p>${barSvg(r.code || codeOfNo(r.no))}
+  page(`<h2>${r.aborted ? 'Verkauf abgebrochen <b class="err">ABGEBROCHEN</b>' : 'Kassenbeleg'}${r.cancelled ? ' <b class="err">STORNIERT</b>' : ''}</h2>${r.aborted ? `<p class="err"><b>${esc(r.abortReason || '')}</b><br>Nicht verkauft, nicht bezahlt, es wurde kein Betrag gebucht.</p>` : ''}<p class="muted">${esc(r.no)} · ${de(r.createdAt)}</p>${barSvg(r.code || codeOfNo(r.no))}
     <table class="rt">${r.lines.map(l => `<tr><td>${l.qty} × ${esc(l.name)}${l.sum !== l.price * l.qty ? `<br><small>statt ${eur(l.price * l.qty)} (${r.discount} % Ermäßigung)</small>` : ''}</td><td class="r">${eur(l.sum)}</td></tr>`).join('')}</table>
     <p class="total">Total ${eur(r.total)}</p>${r.payments.map(p => `<p class="pl"><span>${esc(p.method)}</span><span>${eur(p.amount)}</span></p>`).join('')}${r.total === 0 ? '<p>Kein Zahlbetrag.</p>' : r.change ? `<p class="pl"><span>Rückgeld</span><span>${eur(r.change)}</span></p>` : ''}
     <p class="muted">Enthaltene Umsatzsteuer: ${vatSummary(r.lines).filter(v => v.gross).map(v => `${v.vat} % auf ${eur(v.net)} = ${eur(v.tax)}`).join(' · ')}</p>

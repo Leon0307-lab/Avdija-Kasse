@@ -20,7 +20,7 @@ export function belegPdf(r, jpeg) {
   p.text(25, 64, 'Beleg für', 8, { c: COL.grey }); p.text(25, 70, 'Kunde 1', 11, { bold: true });
   [['Beleg-Nr', r.no], ['Datum', date], ['Uhrzeit', time]].forEach(([k, v], i) => { p.text(135, 62 + i * 5, k, 9, { c: COL.grey }); p.text(190, 62 + i * 5, v, 9, { align: 'r', bold: i === 0 }); });
   if (r.code) { const m = 0.38, w = p.barsWidth(r.code, m); p.bars(190 - w, 79, 11, r.code, m); p.text(190, 95, spaced(r.code), 10, { bold: true, align: 'r' }); }
-  p.text(25, 102, 'Kassenbeleg', 20, { bold: true }); if (r.cancelled) p.text(190, 102, 'STORNIERT', 18, { bold: true, c: COL.red, align: 'r' });
+  p.text(25, 102, r.aborted ? 'Verkauf abgebrochen' : 'Kassenbeleg', 20, { bold: true }); if (r.cancelled || r.aborted) p.text(190, 102, r.aborted ? 'ABGEBROCHEN' : 'STORNIERT', 18, { bold: true, c: COL.red, align: 'r' });
   const header = y => {
     p.text(25, y, 'Menge', 9, { bold: true }); p.text(40, y, 'Art.-Nr', 9, { bold: true }); p.text(66, y, 'Bezeichnung', 9, { bold: true });
     p.text(146, y, 'E-Preis', 9, { bold: true, align: 'r' }); p.text(162, y, 'USt', 9, { bold: true, align: 'r' }); p.text(190, y, 'G-Preis', 9, { bold: true, align: 'r' });
@@ -40,12 +40,15 @@ export function belegPdf(r, jpeg) {
   if (r.discount) { p.text(168, y, 'Zwischensumme', 10, { align: 'r' }); p.text(190, y, eur(gross), 10, { align: 'r' }); y += 5.5; p.text(168, y, `Rabatt ${r.discount} %`, 10, { align: 'r' }); p.text(190, y, '-' + eur(gross - r.total), 10, { align: 'r' }); y += 7; }
   p.rect(120, y - 6, 70, 0.4, COL.ink); p.text(168, y + 1, 'Total', 14, { bold: true, align: 'r' }); p.text(190, y + 1, eur(r.total), 14, { bold: true, align: 'r' }); y += 9;
   for (const pm of r.payments || []) { p.text(168, y, String(pm.method).toUpperCase(), 10, { align: 'r' }); p.text(190, y, eur(pm.amount), 10, { align: 'r' }); y += 5.5; }
-  if (r.total === 0) { p.text(190, y, 'Kein Zahlbetrag', 10, { align: 'r' }); y += 5.5; } else if (r.change > 0) { p.text(168, y, 'Rückgeld', 10, { align: 'r' }); p.text(190, y, eur(r.change), 10, { align: 'r' }); y += 5.5; }
+  if (r.aborted) { p.rect(25, y - 4, 165, 0.6, COL.red); p.text(25, y + 3, 'VERKAUF ABGEBROCHEN – NICHT VERKAUFT, NICHT BEZAHLT', 10, { bold: true, c: COL.red }); p.text(25, y + 9, String(r.abortReason || 'Verkauf wurde abgebrochen.'), 9.5, {}); p.text(25, y + 14.5, 'Es wurde kein Betrag gebucht, es wurde keine Ware ausgegeben.', 9, { c: COL.grey }); y += 18; }
+  else if (r.total === 0) { p.text(190, y, 'Kein Zahlbetrag', 10, { align: 'r' }); y += 5.5; } else if (r.change > 0) { p.text(168, y, 'Rückgeld', 10, { align: 'r' }); p.text(190, y, eur(r.change), 10, { align: 'r' }); y += 5.5; }
   y += 7; if (y > 250) { p.add(); head(p); y = 56; }
+  if (!r.aborted) {
   p.text(25, y, 'Enthaltene Umsatzsteuer', 9, { bold: true }); p.text(150, y, 'Netto', 9, { bold: true, align: 'r' }); p.text(190, y, 'USt', 9, { bold: true, align: 'r' }); p.rect(25, y + 2, 165, 0.35, COL.ink); y += 7;
   for (const v of vatSummary(L).filter(v => v.gross)) { p.text(25, y, `${pct(v.vat)} auf`, 9); p.text(150, y, eur(v.net), 9, { align: 'r' }); p.text(190, y, eur(v.tax), 9, { align: 'r' }); y += 5; }
-  y += 8; p.text(107.5, y, 'Vielen Dank für Ihren Einkauf', 10.5, { align: 'c', bold: true, c: COL.navy });
-  p.text(107.5, y + 6, 'Für Storno oder Rückgabe bitte diesen Beleg mit dem Barcode vorlegen.', 8, { align: 'c', c: COL.grey });
+  }
+  y += 8; if (!r.aborted) p.text(107.5, y, 'Vielen Dank für Ihren Einkauf', 10.5, { align: 'c', bold: true, c: COL.navy });
+  if (!r.aborted) p.text(107.5, y + 6, 'Für Storno oder Rückgabe bitte diesen Beleg mit dem Barcode vorlegen.', 8, { align: 'c', c: COL.grey });
   p.text(107.5, y + 10.5, 'Interner Beleg ohne TSE-Signatur.', 8, { align: 'c', c: COL.grey });
   const n = p.pages.length; if (n > 1) for (let i = 0; i < n; i++) p.on(i, q => q.text(190, 291, `Seite ${i + 1} von ${n}`, 8, { align: 'r', c: COL.grey }));
   return p.build();

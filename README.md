@@ -43,6 +43,13 @@ Der Rabatt gilt auch für Strafen. Beim Bezahlen verlangt die Kasse dafür eine 
 Bei 100 % bekommt die Strafe den Status **Erledigt**, sonst **Bezahlt**. In Visitor Control stehen dann gezahlter Betrag,
 Ermäßigung, Ursache und ein Link auf den Kassenbeleg. Storno setzt die Strafe wieder auf **Offen**.
 
+## Geldschein-Prüfung bei Barzahlung
+- Beim Bezahlen tippst du die erhaltenen Scheine als Bild an (Münzen als runde Knöpfe). „Passend“ nimmt die Scheine und Münzen, die für den Betrag nötig sind.
+- Beim Abschließen kommt für **jeden Schein** eine Checkliste (Sicht-, Fühl-, Kippprüfung, Prüfstift optional) mit Schein-Zeichnung und Merkmal-Nummern. Alle Pflichtpunkte müssen angetippt sein, erst dann geht „Echt – weiter“.
+- **Falschgeld / Verdacht:** Der Verkauf wird abgebrochen. Er bekommt eine Belegnummer und einen Beleg mit „VERKAUF ABGEBROCHEN“, bucht aber nichts (kein Umsatz, kein Lagerabgang, Strafen bleiben offen). In Berichte steht er als „abgebrochen“.
+- Die geprüften Scheine stehen im Verkauf (`cashCheck`). Karte und Gutschein lösen keine Prüfung aus.
+- Die Schein-Bilder sind eigene schematische Zeichnungen (`kasse/geldschein.js`), keine echten Abbildungen. Die Checkliste folgt der 50-€-Vorlage.
+
 ## Login mit Kamera
 Neben dem PIN-Block gibt es eine Kamera: „Kamera starten“ antippen und den Barcode (Code 128, Code 39 oder QR) mit der Mitarbeiternummer EMP-XX-… in den Rahmen halten. Die Nummer wird eingetragen, danach die PIN tippen. Safari fragt einmal nach dem Kamerazugriff. Der Scanner lädt html5-qrcode von jsdelivr (wie Visitor-Control).
 

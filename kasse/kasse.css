@@ -104,3 +104,25 @@ main{padding:14px 18px}
 .camview.hit{border-color:#4fffa0;box-shadow:0 0 30px #4fffa088}
 .lgcam #cam{background:#2f6fbd;margin:12px 0 4px;padding:16px}
 @media(max-width:820px){.lgcard.two{grid-template-columns:1fr}.camview{min-height:220px}}
+
+/* ===== Geldscheine und Prüfung ===== */
+.note-svg{display:block;width:100%;height:auto}
+.notes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0}
+.notes .notebtn{background:#fff;color:#10233f;border:2px solid #d3dbe8;border-radius:12px;padding:6px 6px 4px;margin:0;font-weight:800;font-size:16px;box-shadow:0 2px 5px #0002}
+.notes .notebtn:active{transform:scale(.96);border-color:var(--accent)}.notes .notebtn span{display:block;margin-top:2px}
+.money{grid-template-columns:repeat(auto-fill,minmax(86px,1fr))}.money .coin{min-height:62px;border-radius:50%;aspect-ratio:1;font-size:16px;background:radial-gradient(circle at 35% 30%,#e2b64c,#9a6b12)}
+dialog.pay{max-width:min(820px,96vw)}
+dialog.notecheck{width:min(1100px,97vw);max-width:97vw;max-height:97vh;overflow:auto}
+.notecheck h2 small{font-weight:600;color:#667085;font-size:.6em;margin-left:8px}
+.ncwrap{display:grid;grid-template-columns:minmax(280px,.8fr) 1.4fr;gap:16px}
+.ncnote{position:sticky;top:0;align-self:start}.ncnote .note-svg{filter:drop-shadow(0 6px 14px #0003)}
+.nclegend{display:flex;flex-wrap:wrap;gap:6px 12px;margin:10px 0;font-size:13px}.nclegend i{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#1b3a8a;color:#fff;font-style:normal;font-weight:800;margin-right:4px;font-size:12px}
+.mk circle{transition:.2s}.mk.hot circle{fill:#ffe38a;stroke:#d9480f;stroke-width:3;animation:mkp .8s ease-in-out infinite}
+@keyframes mkp{50%{r:11}}
+.nclist h3{margin:12px 0 4px;background:#1b3a8a;color:#fff;padding:6px 10px;border-radius:8px;font-size:15px}.nclist h3:first-child{margin-top:0}
+.ck{display:flex;gap:12px;align-items:flex-start;width:100%;text-align:left;background:#fff;color:#10233f;border:1px solid #d3dbe8;border-radius:10px;margin:5px 0;padding:10px 12px;font-size:16px;font-weight:400}
+.ck .box{flex:0 0 28px;height:28px;border:3px solid #7f93b3;border-radius:8px;display:grid;place-items:center;font-weight:900;color:#fff}
+.ck.on{background:#e7f6ec;border-color:#1a7f45}.ck.on .box{background:#1a7f45;border-color:#1a7f45}.ck.on .box::after{content:"✓"}
+.ncwarn{background:#eef3fb;border-left:5px solid #1b3a8a;padding:10px 12px;font-weight:600;margin:12px 0}
+.ncbtns{display:grid;grid-template-columns:2fr 2fr 1fr;gap:10px}.ncbtns button{padding:18px;font-size:19px;margin:0}.ncbtns button:disabled{opacity:.4}
+@media(max-width:820px){.ncwrap{grid-template-columns:1fr}.ncbtns{grid-template-columns:1fr}}

@@ -5,6 +5,7 @@ import * as E from './etiketten.js';
 import { logoBg } from '../js/logobg.js';
 import { belegPdf, gutscheinPdf } from '../js/belegpdf.js';
 import { showPdf, logoJpeg } from '../js/pdfout.js';
+import { noteSvg, checklist, MARKER_NAMES } from './geldschein.js';
 
 const FINE_TEXT = 'Ich bestätige die Angaben und versuche, den Fehler in Zukunft zu vermeiden. Ich akzeptiere, dass bei Wiederholungen die Strafe höher ausfallen kann als im Katalog.';
 const S = {}; let view = 'Kasse', cart = [], discount = 0, discountBy = null, fineApproval = null, pad = '', search = '', cat = 'Alle', actions = [], range = null, report = null;
@@ -21,7 +22,7 @@ const lines = () => priced(cart, discount);
 const bonCode = n => bonCodeOf(today().slice(2, 4), n);
 const newVoucher = () => '7' + [...crypto.getRandomValues(new Uint8Array(8))].map(b => b % 10).join('');
 let presetVoucher = '';
-const receiptData = s => ({ no: s.no || s.id, code: s.code || codeOfNo(s.no || s.id), createdAt: s.createdAt, discount: s.discount, total: s.total, payments: s.payments || [], change: s.change || 0, cancelled: !!s.cancelled,
+const receiptData = s => ({ no: s.no || s.id, code: s.code || codeOfNo(s.no || s.id), createdAt: s.createdAt, discount: s.discount, total: s.total, payments: s.payments || [], change: s.change || 0, cancelled: !!s.cancelled, aborted: !!s.aborted, abortReason: s.abortReason || '',
   lines: (s.lines || []).map(l => ({ name: l.name, qty: l.qty, price: l.price, sum: l.sum, vat: l.vat, art: l.type === 'voucherSale' ? '' : l.id })) });
 async function belegAsPdf(s) {
   try { const r = receiptData(s); showPdf(belegPdf(r, await logoJpeg().catch(() => null)), 'Beleg ' + r.no + '.pdf'); } catch (e) { alert('PDF konnte nicht erstellt werden: ' + e.message); }
@@ -108,6 +109,7 @@ async function stornoByCode(c) {
     if (d.exists() && codeOfNo(d.id) === c) sale = { id: d.id, ...d.data() };
   }
   if (!sale) throw Error('Kein Verkauf mit dem Code ' + c + ' gefunden.');
+  if (sale.aborted) throw Error(`${sale.id} war ein abgebrochener Verkauf (${sale.abortReason}), da gibt es nichts zu stornieren.`);
   if (sale.cancelled) throw Error(`Verkauf ${sale.id} wurde schon storniert (${de(sale.cancelledAt)}).`);
   await cancel(sale); if (report) await loadReport(range.from, range.to);
 }
@@ -184,7 +186,9 @@ function payDialog(sum, signature) {
       q('#pdyn').innerHTML = `<table class="sum">${s.voucher ? `<tr><td>Gutschein</td><td>−${eur(s.voucher)}</td></tr>` : ''}${s.card ? `<tr><td>Karte</td><td>${eur(s.card)}</td></tr>` : ''}
         <tr><td>Bar zu zahlen</td><td><b>${eur(s.cashDue)}</b></td></tr>${cash ? `<tr><td>Erhalten</td><td><b>${eur(s.received)}</b></td></tr>` : ''}</table>
         ${cash ? `<div class="${s.missing ? 'missing' : 'change'}">${s.missing ? 'Es fehlen ' + eur(s.missing) : 'Rückgeld ' + eur(s.change)}</div>
-        <div class="money">${DENOMS.map(([c, t, kind]) => `<button type="button" class="${kind}" data-d="${c}">${t}</button>`).join('')}</div>
+        <div class="notes">${DENOMS.filter(x => x[2] === 'note').map(([c, t]) => `<button type="button" class="notebtn" data-d="${c}">${noteSvg(c)}<span>${t}</span></button>`).join('')}</div>
+        <div class="money">${DENOMS.filter(x => x[2] === 'coin').map(([c, t]) => `<button type="button" class="coin" data-d="${c}">${t}</button>`).join('')}</div>
+        ${taps.length ? `<p class="muted taps">Erhalten: ${taps.map(c => c >= 100 ? c / 100 + ' €' : c + ' ct').join(' + ')}</p>` : ''}
         <div><button type="button" class="sec" data-fit>Passend</button><button type="button" class="sec" data-undo>Letzte zurück</button><button type="button" class="bad" data-zero>Zurücksetzen</button></div>` : ''}`;
       push({ pay: { method: method === 'Gemischt' ? 'Bar + Karte' : method, voucher: s.voucher, card: s.card, cashDue: s.cashDue, received: cash ? s.received : 0, change: cash ? s.change : 0, missing: cash ? s.missing : 0 } });
     };
@@ -192,7 +196,7 @@ function payDialog(sum, signature) {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.m) method = b.dataset.m;
       else if (b.dataset.d) taps.push(+b.dataset.d);
-      else if (b.hasAttribute('data-fit')) taps = [calc().cashDue];
+      else if (b.hasAttribute('data-fit')) taps = greedy(calc().cashDue);
       else if (b.hasAttribute('data-undo')) taps.pop();
       else if (b.hasAttribute('data-zero')) taps = [];
       else return;
@@ -205,7 +209,15 @@ function payDialog(sum, signature) {
       if (busy) return; busy = true; q('#pok').disabled = true; q('.err').textContent = '';
       try {
         const s = calc(); if (s.v.code && !s.v.doc) throw Error('Gutschein nicht gefunden.');
-        end(await checkout(s.v.code, s.card, s.received, signature));
+        // Jeder erhaltene Geldschein wird mit der Checkliste geprüft. Falschgeld: Verkauf wird abgebrochen und vermerkt.
+        const checks = [], notes = method !== 'Karte' && s.cashDue > 0 ? taps.filter(c => c >= 500) : [];
+        for (let i = 0; i < notes.length; i++) {
+          const r = await checkNote(notes[i], i + 1, notes.length);
+          if (!r) { busy = false; q('#pok').disabled = false; return; }
+          if (r.fake) return end(await abortSale({ denom: notes[i], checked: checks.length + '/' + notes.length, checks }));
+          checks.push(r);
+        }
+        end(await checkout(s.v.code, s.card, s.received, signature, checks));
       } catch (e) { q('.err').textContent = e.message; busy = false; q('#pok').disabled = false; }
     };
     refresh();
@@ -228,7 +240,7 @@ async function pay() {
   if (signature === null) return;
   const res = await payDialog(total(lines()), signature);
   if (!res) return push();
-  cart = []; discount = 0; discountBy = null; fineApproval = null; render(); done(res);
+  cart = []; discount = 0; discountBy = null; fineApproval = null; render(); res.aborted ? abortedDialog(res) : done(res);
 }
 
 // Rabatt: bis 20 % frei, darüber nur mit Admin-PIN.
@@ -263,7 +275,54 @@ function padHtml(hits) {
   return `<div class="card npbox"><div><div class="npval">${pad ? '… ' + esc(pad) : 'Letzte Ziffern'}</div><div class="np">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(key).join('')}${btn('C', () => { pad = ''; render(); }, 'bad')}${key(0)}${btn('⌫', () => { pad = pad.slice(0, -1); render(); }, 'bad')}</div></div>
     <div class="hits">${code9 ? btn(code9[0] === '2' ? `Beleg ${code9}<small>Storno prüfen (Admin)</small>` : `Gutschein ${code9}<small>einlösen</small>`, () => { pad = ''; scan(code9); }, 'tile big') : ''}${code9 && !hits.length ? '' : pad.length < 2 ? '<p class="muted">Mindestens 2 Ziffern eingeben, zum Beispiel die letzten 3 oder 4.</p>' : hits.length ? hits.map(a => btn(`${esc(a.name)}<small>${tail(a)} · ${eur(a.price)}</small>`, () => { pad = ''; add(a); }, hits.length === 1 ? 'tile big' : 'tile')).join('') : '<p>Kein Artikel mit diesen Endziffern.</p>'}</div></div>`;
 }
-async function checkout(code, card, given, signature) {
+const greedy = c => { const out = []; for (const [v] of DENOMS) while (c >= v) { out.push(v); c -= v; } return out; };
+// Checkliste für einen Geldschein: Rückgabe { denom, items } bei „echt“, { fake: true } bei Verdacht, null bei „Zurück“.
+function checkNote(c, i, n) {
+  return new Promise(resolve => {
+    const groups = checklist(c), req = groups.flatMap(g => g.items).filter(x => x.req !== false), ticked = new Set();
+    const d = document.createElement('dialog'); d.className = 'notecheck';
+    d.innerHTML = `<h2>Geldschein prüfen: ${c / 100} € <small>Schein ${i} von ${n}</small></h2>
+      <div class="ncwrap"><div class="ncnote">${noteSvg(c, { markers: true })}<div class="nclegend">${Object.entries(MARKER_NAMES).map(([k, v]) => `<span><i>${k}</i>${v}</span>`).join('')}</div><p class="muted">Schematische Darstellung. Maßgeblich ist der echte Schein. Checkliste nach Vorlage 50 €, bei anderen Scheinen sinngemäß.</p></div>
+      <div class="nclist">${groups.map(g => `<h3>${g.title}</h3>${g.items.map(x => `<button type="button" class="ck" data-i="${x.id}" data-m="${x.m}"><span class="box"></span><span>${x.text}</span></button>`).join('')}`).join('')}</div></div>
+      <p class="ncwarn">Bei Auffälligkeiten bitte eine zweite Person hinzuziehen und den Geldschein anhand weiterer Sicherheitsmerkmale überprüfen.</p>
+      <div class="ncbtns"><button class="big" id="ncok" disabled>Echt – weiter</button><button class="bad" id="ncfake">Falschgeld / Verdacht: Verkauf abbrechen</button><button class="sec" id="ncx">Zurück</button></div>`;
+    document.body.append(d); d.showModal();
+    const end = r => { d.onclose = null; d.close(); d.remove(); resolve(r); };
+    d.querySelectorAll('.ck').forEach(b => b.onclick = () => {
+      const on = !ticked.has(b.dataset.i); on ? ticked.add(b.dataset.i) : ticked.delete(b.dataset.i); b.classList.toggle('on', on);
+      d.querySelectorAll('.mk').forEach(g => g.classList.toggle('hot', on && g.dataset.m === b.dataset.m));
+      d.querySelector('#ncok').disabled = !req.every(x => ticked.has(x.id));
+    });
+    d.querySelector('#ncok').onclick = () => end({ denom: c, items: ticked.size });
+    d.querySelector('#ncfake').onclick = () => { if (confirm(`Verdacht auf Falschgeld (${c / 100} €)? Der Verkauf wird abgebrochen und mit Beleg vermerkt.`)) end({ fake: true }); };
+    d.querySelector('#ncx').onclick = () => end(null); d.onclose = () => end(null);
+  });
+}
+// Abgebrochener Verkauf (Falschgeld-Verdacht): bekommt eine Belegnummer und einen Beleg, zählt aber nicht als Umsatz, bucht nichts ab.
+async function abortSale(info) {
+  const l = lines(), sum = total(l), saleRef = 'BON-' + today().slice(0, 4), receiptId = crypto.randomUUID(), reason = `Verdacht auf Falschgeld (${info.denom / 100}-€-Schein)`;
+  const res = await F.runTransaction(db, async t => {
+    const counter = await t.get(F.doc(db, 'counters', saleRef));
+    const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0'), base = { day: today(), createdAt: now(), discount, total: sum, change: 0, code: bonCode(n) };
+    t.set(F.doc(db, 'counters', saleRef), { n });
+    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments: [], receiptId, createdBy: me.no, staffName: me.name, cancelled: false, aborted: true, abortReason: reason, counterfeit: { denom: info.denom, checked: info.checked } });
+    t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat, type, id }) => ({ name, qty, price, sum, vat, art: type === 'voucherSale' ? null : id })), payments: [], cancelled: false, aborted: true, abortReason: reason });
+    return { no, code: base.code, createdAt: base.createdAt };
+  });
+  audit('Verkauf abgebrochen', res.no, reason);
+  return { ...res, aborted: true, reason, abortReason: reason, total: sum, discount, lines: l, payments: [], change: 0, receiptId };
+}
+function abortedDialog(r) {
+  const d = document.createElement('dialog');
+  d.innerHTML = `<h2 class="err">Verkauf abgebrochen</h2><p><b>${esc(r.reason)}</b><br>${esc(r.no)}</p>
+    <p>Es wurde nichts verbucht: kein Umsatz, kein Lagerabgang, Strafen bleiben offen. Der Beleg trägt den Vermerk „Verkauf abgebrochen“.</p>
+    <p class="muted">Verdächtigen Schein nicht wieder ausgeben, Polizei oder Bundesbank-Filiale informieren.</p>
+    <button data-pdf>Beleg als PDF</button><button class="sec" data-x>Schließen</button>`;
+  document.body.append(d); d.showModal();
+  d.querySelector('[data-pdf]').onclick = () => belegAsPdf(r);
+  d.querySelector('[data-x]').onclick = () => d.close(); d.onclose = () => { d.remove(); push(); };
+}
+async function checkout(code, card, given, signature, cashCheck = []) {
   const l = lines(), sum = total(l), saleRef = 'BON-' + today().slice(0, 4), receiptId = crypto.randomUUID();
   if (!l.length) throw Error('Warenkorb ist leer.');
   const sold = l.filter(x => x.type === 'voucherSale').map(x => ({ code: x.id, value: x.price }));
@@ -288,7 +347,7 @@ async function checkout(code, card, given, signature) {
     const n = counter.exists() ? counter.data().n + 1 : 1, no = saleRef + '-' + String(n).padStart(6, '0'), code9 = bonCode(n);
     const base = { day: today(), createdAt: now(), discount, total: sum, change, code: code9 };
     t.set(F.doc(db, 'counters', saleRef), { n });
-    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, signature, statement: l.some(x => x.type === 'fine') ? FINE_TEXT : null, signatureCheck: sigCheck, lager, discountBy: discount > 20 ? discountBy : null, fineApproval: needsFineApproval() ? fineApproval : null });
+    t.set(F.doc(db, 'pos_sales', no), { ...base, lines: l, payments, receiptId, createdBy: me.no, staffName: me.name, cancelled: false, cashCheck, signature, statement: l.some(x => x.type === 'fine') ? FINE_TEXT : null, signatureCheck: sigCheck, lager, discountBy: discount > 20 ? discountBy : null, fineApproval: needsFineApproval() ? fineApproval : null });
     t.set(F.doc(db, 'pos_receipts', receiptId), { ...base, no, lines: l.map(({ name, qty, price, sum, vat, type, id }) => ({ name, qty, price, sum, vat, art: type === 'voucherSale' ? null : id })), payments: payments.map(({ method, amount }) => ({ method, amount })), cancelled: false });
     stock.forEach(([ref, s]) => t.update(ref, { stock: s }));
     l.filter(x => x.type === 'fine').forEach(x => t.update(F.doc(db, 'payments', x.id), { status: x.sum === 0 ? 'Erledigt' : 'Bezahlt', changedBy: me.no, changedAt: now(), paidAt: now(), paidAmount: x.sum, discountPercent: discount, discountReason: discount && fineApproval ? fineApproval.cause + ': ' + fineApproval.text : null, discountBy: discount && fineApproval ? fineApproval.by : null, saleNo: no, receiptUrl: belegUrl(receiptId) }));
@@ -658,14 +717,14 @@ const views = {
     const head = `<div class="noprint">${[['Heute', d], ['Woche', monday.toLocaleDateString('sv-SE')], ['Monat', d.slice(0, 7) + '-01'], ['Jahr', d.slice(0, 4) + '-01-01']].map(([n, from]) => btn(n, () => loadReport(from, d))).join('')}
       ${btn('Kassensturz', cashCount, 'sec')}${report ? btn('CSV', csv, 'sec') + btn('Drucken / PDF', () => print(), 'sec') : ''}</div>`;
     if (!report) return head + '<p>Zeitraum wählen.</p>';
-    const ok = report.filter(s => !s.cancelled), all = ok.flatMap(s => s.lines), money = m => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => [esc(k), eur(v)]);
+    const ok = report.filter(s => !s.cancelled && !s.aborted), abortedN = report.filter(s => s.aborted).length, all = ok.flatMap(s => s.lines), money = m => Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, v]) => [esc(k), eur(v)]);
     return head + `<img class="printlogo" src="../img/logo.png" alt="Logo"><h2>Bericht ${de(range.from)} – ${de(range.to)}</h2>
-      <div class="grid">${[['Umsatz', eur(total(all))], ['Verkäufe', ok.length], ['Stornos', report.length - ok.length]].map(([n, v]) => `<div class="card stat">${n}<b>${v}</b></div>`).join('')}</div>
+      <div class="grid">${[['Umsatz', eur(total(all))], ['Verkäufe', ok.length], ['Stornos', report.length - ok.length - abortedN], ['Abgebrochen', abortedN]].map(([n, v]) => `<div class="card stat">${n}<b>${v}</b></div>`).join('')}</div>
       <h3>Zahlungsarten</h3>${table(['Art', 'Betrag'], money(sums(ok.flatMap(s => s.payments), p => p.method, p => p.amount)))}
       <h3>Umsatzsteuer</h3>${table(['Satz', 'Netto', 'Steuer', 'Brutto'], vatSummary(all).map(v => [v.vat + ' %', eur(v.net), eur(v.tax), eur(v.gross)]))}
       <h3>Mitarbeiter</h3>${table(['Name', 'Umsatz'], money(sums(ok, s => s.staffName, s => s.total)))}
       <h3>Artikel nach Menge</h3>${table(['Artikel', 'Menge'], Object.entries(sums(all.filter(l => l.type === 'article'), l => l.name, l => l.qty)).sort((a, b) => b[1] - a[1]).map(([k, v]) => [esc(k), v]))}
-      <h3>Verkäufe</h3>${table(['Bon', 'Zeit', 'Betrag', 'Lager', ''], report.map(s => [s.id + (s.cancelled ? ' <b class="err">storniert</b>' : ''), de(s.createdAt), eur(s.total), !s.lager ? '–' : ['offen', 'rueck-offen'].includes(s.lager.status) && !(s.cancelled && s.lager.status === 'offen') ? btn('Nachbuchen', async () => { await bookLager(s); await loadReport(range.from, range.to); }, 'bad noprint') : esc(s.lager.backNumber || s.lager.number || '–'), btn('PDF', () => belegAsPdf(s), 'sec noprint') + `<a class="btn sec noprint" target="_blank" href="${belegUrl(s.receiptId)}">Beleg</a>` + (admin() && !s.cancelled ? btn('Storno', async () => { await cancel(s); await loadReport(range.from, range.to); }, 'bad noprint') : '')]))}`;
+      <h3>Verkäufe</h3>${table(['Bon', 'Zeit', 'Betrag', 'Lager', ''], report.map(s => [s.id + (s.cancelled ? ' <b class="err">storniert</b>' : '') + (s.aborted ? ' <b class="err">abgebrochen</b>' : ''), de(s.createdAt), eur(s.total), !s.lager ? '–' : ['offen', 'rueck-offen'].includes(s.lager.status) && !(s.cancelled && s.lager.status === 'offen') ? btn('Nachbuchen', async () => { await bookLager(s); await loadReport(range.from, range.to); }, 'bad noprint') : esc(s.lager.backNumber || s.lager.number || '–'), btn('PDF', () => belegAsPdf(s), 'sec noprint') + `<a class="btn sec noprint" target="_blank" href="${belegUrl(s.receiptId)}">Beleg</a>` + (admin() && !s.cancelled && !s.aborted ? btn('Storno', async () => { await cancel(s); await loadReport(range.from, range.to); }, 'bad noprint') : '')]))}`;
   }
 };
 const clockText = () => new Date().toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
